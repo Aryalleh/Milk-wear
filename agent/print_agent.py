@@ -122,7 +122,23 @@ class Canvas:
     def rl(self, t, f, gap=0): self.ops.append(("rl", t, f, gap))
     def lr(self, t, f, gap=0): self.ops.append(("lr", t, f, gap))
     def center(self, t, f, gap=0): self.ops.append(("c", t, f, gap))
-    def between(self, right, left, f, gap=0, lc=(0,0,0)): self.ops.append(("bt", right, left, f, gap, lc))
+    def row(self, label, value, f, gap=0, box=False):
+        """برچسب سمت راست، عدد/مقدار سمت چپ (راست‌به‌چپ). box=True دورِ مقدار قاب می‌کشد."""
+        self.ops.append(("row", label, value, f, gap, box))
+    def item(self, name, sub, amount, gap=6):
+        """قلمِ فاکتور: نام سمت راست؛ «تعداد × قیمت پایه» بالا سمت چپ؛ مبلغِ کلِ قلم پایین سمت چپ داخل قاب."""
+        self.ops.append(("item", name, sub, amount, gap))
+    @staticmethod
+    def _w(t, f):
+        try: return f.getlength(rt(t))
+        except Exception:
+            try: b = f.getbbox(rt(t)); return b[2] - b[0]
+            except Exception: return len(str(t)) * 12
+    def _item_parts(self, o):
+        _, name, sub, amount, gap = o
+        fn, fs, fa = font(24, 800), font(22, 700), font(26, 800)
+        inline = bool(sub) and (self._w(name, fn) + self._w(sub, fs) + 24 <= self.w - 2*self.pad)
+        return fn, fs, fa, inline
     def hr(self, gap=6, dash=True): self.ops.append(("hr", gap, dash))
     def sp(self, h=8): self.ops.append(("sp", h))
     def img(self, im, gap=6): self.ops.append(("img", im, gap))
@@ -134,7 +150,10 @@ class Canvas:
             if k == "hr": h += o[1] + 3
             elif k == "sp": h += o[1]
             elif k == "img": h += (o[1].height + o[2])
-            elif k == "bt": h += self._h(o[3]) + o[4]
+            elif k == "row": h += self._h(o[3]) + o[4] + (10 if o[5] else 0)
+            elif k == "item":
+                fn, fs, fa, inline = self._item_parts(o)
+                h += self._h(fn) + (0 if inline or not o[2] else self._h(fs)) + self._h(fa) + 14 + o[4]
             elif k == "box": h += self._h(o[2]) + o[3] + 10
             else: h += self._h(o[2]) + o[3]
         img = Image.new("L", (self.w, h + self.pad), 255)
@@ -153,11 +172,30 @@ class Canvas:
             if k == "img":
                 im = o[1]; x = (self.w - im.width)//2
                 img.paste(im, (x, y)); y += im.height + o[2]; continue
-            if k == "bt":
-                _, right, left, f, gap, lc = o
-                d.text((R, y), rt(right), font=f, fill=0, anchor="ra")
-                d.text((L, y), rt(left), font=f, fill=0, anchor="la")
+            if k == "row":
+                _, label, value, f, gap, box = o
+                if box:
+                    tw = d.textlength(rt(value), font=f)
+                    d.rectangle([L, y, L + tw + 24, y + self._h(f) + 6], outline=0, width=3)
+                    d.text((R, y + 3), rt(label), font=f, fill=0, anchor="ra")
+                    d.text((L + 12, y + 3), rt(value), font=f, fill=0, anchor="la")
+                    y += self._h(f) + gap + 10; continue
+                d.text((R, y), rt(label), font=f, fill=0, anchor="ra")
+                d.text((L, y), rt(value), font=f, fill=0, anchor="la")
                 y += self._h(f) + gap; continue
+            if k == "item":
+                _, name, sub, amount, gap = o
+                fn, fs, fa, inline = self._item_parts(o)
+                d.text((R, y), rt(name), font=fn, fill=0, anchor="ra")
+                if sub and inline: d.text((L, y + 2), rt(sub), font=fs, fill=0, anchor="la")
+                y += self._h(fn)
+                if sub and not inline:
+                    d.text((L, y), rt(sub), font=fs, fill=0, anchor="la"); y += self._h(fs)
+                y += 4
+                tw = d.textlength(rt(amount), font=fa)
+                d.rectangle([L, y, L + tw + 24, y + self._h(fa) + 6], outline=0, width=3)
+                d.text((L + 12, y + 3), rt(amount), font=fa, fill=0, anchor="la")
+                y += self._h(fa) + 10 + gap; continue
             if k == "box":
                 _, t, f, gap = o; tw = d.textlength(rt(t), font=f)
                 bx0 = (self.w - tw)//2 - 12; bx1 = (self.w + tw)//2 + 12
@@ -194,6 +232,15 @@ def _footer(c, b):
         if b.get("address"): c.center(b["address"], font(18))
 
 
+def _qty_line(it):
+    """«تعداد واحد × قیمت پایه»؛ برای ردیف‌های تک‌مبلغی (مثل بدهی گذشته) خالی."""
+    unit = (it.get("unit") or "").strip()
+    try: single = float(it.get("qty", 0)) == 1 and not unit and float(it.get("price", 0)) == float(it.get("amount", 0))
+    except Exception: single = False
+    if single: return ""
+    return f"{fa_num(it.get('qty', 0))} {unit} × {fa_num(it.get('price', 0))}".replace("  ", " ")
+
+
 # ---------------- رندرِ هر سند (سبک، بدون کروم) ----------------
 def render_light(p):
     doc = p.get("doc"); b = p.get("branch") or {}
@@ -208,61 +255,59 @@ def render_light(p):
     c.box_center(p.get("title", ""), font(24, 700))
     c.hr()
     if doc == "waybill":
-        c.between(p.get("waybill_no") or p.get("order_no", ""), "شماره:", font(22))
-        c.between(p.get("date_jalali", ""), "تاریخ:", font(22))
-        c.between(p.get("receiver", ""), "تحویل‌گیرنده:", font(22))
-        if p.get("mobile"): c.between(fa_dig(p["mobile"]), "تلفن:", font(22))
-        if p.get("destination"): c.between(p["destination"], "مقصد:", font(22))
+        c.row("شماره:", p.get("waybill_no") or p.get("order_no", ""), font(22))
+        c.row("تاریخ:", p.get("date_jalali", ""), font(22))
+        c.row("تحویل‌گیرنده:", p.get("receiver", ""), font(22))
+        if p.get("mobile"): c.row("تلفن:", fa_dig(p["mobile"]), font(22))
+        if p.get("destination"): c.row("مقصد:", p["destination"], font(22))
         c.hr()
         for it in p.get("items", []):
-            c.between(fa_num(it["amount"]), it["name"], font(24, 700))
-            c.rl(f"{fa_num(it['qty'])} {it.get('unit','')} × {fa_num(it['price'])}", font(18), gap=4)
+            c.item(it["name"], _qty_line(it), fa_num(it["amount"]))
         c.hr(dash=False)
-        c.between(fa_num(p.get("total", 0)) + " ریال", "جمع کل:", font(26, 800))
+        c.row("جمع کل:", fa_num(p.get("total", 0)) + " ریال", font(26, 800), box=True)
         _qr(c, p.get("qr_url")); _footer(c, b); return c.render()
 
     if doc == "statement":
         person = p.get("person") or {}
         c.center("بازه: " + p.get("from_jalali","") + " تا " + p.get("to_jalali",""), font(18), gap=4)
         c.hr()
-        c.between(person.get("fullname",""), "طرف حساب:", font(22))
-        c.between(fa_dig(person.get("person_code","")), "کد:", font(20))
-        c.between(fa_num(p.get("opening",0)), "ماندهٔ قبلی:", font(22)); c.hr()
+        c.row("طرف حساب:", person.get("fullname",""), font(22))
+        c.row("کد:", fa_dig(person.get("person_code","")), font(20))
+        c.row("ماندهٔ قبلی:", fa_num(p.get("opening",0)), font(22)); c.hr()
         for r in p.get("ledger", []):
             cr = r["credit"] > 0; amt = r["credit"] if cr else r["debit"]
             d = (r.get("description") or r.get("tx_type") or "")[:26]
             short = "/".join(str(r.get("date","")).split("/")[1:]) or r.get("date","")
-            c.between(fa_num(amt) + ("+" if cr else "−"), f"{short} {d}", font(18), gap=2)
+            c.row(f"{short} {d}", fa_num(amt) + ("+" if cr else "−"), font(18), gap=2)
         c.hr(dash=False)
-        c.between(fa_num(p.get("total_debit",0)), "جمع بدهکار:", font(20))
-        c.between(fa_num(p.get("total_credit",0)), "جمع بستانکار:", font(20))
+        c.row("جمع بدهکار:", fa_num(p.get("total_debit",0)), font(20))
+        c.row("جمع بستانکار:", fa_num(p.get("total_credit",0)), font(20))
         cl = p.get("closing", 0); lbl = "بدهکار" if cl < 0 else ("بستانکار" if cl > 0 else "تسویه")
-        c.between(fa_num(abs(cl)) + " " + lbl, "مانده نهایی:", font(26, 800), gap=4)
+        c.row("مانده نهایی:", fa_num(abs(cl)) + " " + lbl, font(26, 800), gap=4)
         _footer(c, b); return c.render()
 
     if doc == "manifest":
-        c.between(fa_num(p.get("order_count",0)), "تعداد سفارش:", font(22)); c.hr()
+        c.row("تعداد سفارش:", fa_num(p.get("order_count",0)), font(22)); c.hr()
         for it in p.get("items", []):
-            c.between(f"{fa_num(it['qty'])} {it.get('unit','')}", it["name"], font(24, 700), gap=4)
+            c.row(it["name"], f"{fa_num(it['qty'])} {it.get('unit','')}", font(24, 700), gap=4)
         c.hr(dash=False)
-        c.between(fa_num(p.get("total",0)) + " ریال", "ارزش کل بار:", font(24, 800))
+        c.row("ارزش کل بار:", fa_num(p.get("total",0)) + " ریال", font(24, 800))
         c.center("راننده اقلام بالا را بار بزند", font(16), gap=2); return c.render()
 
     # receipt (پیش‌فرض)
-    c.between(p.get("receipt_no",""), "شماره فاکتور:", font(20))
-    c.between(p.get("date_jalali",""), "تاریخ ثبت:", font(22))
-    c.between(p.get("person",""), "طرف حساب:", font(22)); c.hr()
+    c.row("شماره فاکتور:", p.get("receipt_no",""), font(20))
+    c.row("تاریخ ثبت:", p.get("date_jalali",""), font(22))
+    c.row("طرف حساب:", p.get("person",""), font(22)); c.hr()
     if p.get("milk"):
         m = p["milk"]; lbl = "شیر صبح" if m.get("shift") == "morning" else "شیر شب"
-        c.between("+" + fa_num(m.get("amount",0)), lbl, font(24, 700))
-        c.rl(f"{fa_num(m.get('weight_kg',0))} کیلو × {fa_num(m.get('price_per_kg',0))}", font(18), gap=4)
+        c.item(lbl, f"{fa_num(m.get('weight_kg',0))} کیلو × {fa_num(m.get('price_per_kg',0))}",
+               "+" + fa_num(m.get("amount",0)))
     for it in p.get("items", []):
-        c.between("−" + fa_num(it["amount"]), it["name"], font(24, 700))
-        c.rl(f"{fa_num(it['qty'])} {it.get('unit','')} × {fa_num(it['price'])}", font(18), gap=4)
+        c.item(it["name"], _qty_line(it), "−" + fa_num(it["amount"]))
     c.hr(dash=False)
-    c.between(fa_num(p.get("milk_amount",0)), "جمع بستانکار (شیر):", font(18))
-    c.between(fa_num(p.get("purchase_amount",0)), "جمع بدهکار (خرید):", font(18))
-    c.between(fa_num(p.get("net_amount",0)) + " ریال", "خالص فاکتور:", font(26, 800), gap=4)
+    c.row("جمع بستانکار (شیر):", fa_num(p.get("milk_amount",0)), font(18))
+    c.row("جمع بدهکار (خرید):", fa_num(p.get("purchase_amount",0)), font(18))
+    c.row("خالص فاکتور:", fa_num(p.get("net_amount",0)) + " ریال", font(26, 800), gap=4, box=True)
     _qr(c, p.get("qr_url")); _footer(c, b); return c.render()
 
 

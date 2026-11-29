@@ -76,7 +76,7 @@
         ${acctBox(d.account, o)}
         <div class="mt-8 text-center"><canvas id="qr" class="mx-auto"></canvas><p id="qrLink" class="text-[10px] text-slate-400 mt-2 font-bold tracking-widest">${d.receipt?'اسکن برای مشاهدهٔ فاکتور · MILKWEAR':'فاکتوری ثبت نشده'}</p></div>`;
       // QRِ بارنامه به فاکتورِ همین سفارش اشاره می‌کند
-      if(d.receipt&&d.receipt.public_token){ const qrUrl=location.origin+'/r/'+d.receipt.public_token;
+      if(d.receipt&&d.receipt.public_token){ const QR_BASE=await fetch('/api/public/base-url').then(r=>r.ok?r.json():{}).then(x=>x.base_url).catch(()=>null); const qrUrl=(QR_BASE||location.origin)+'/r/'+d.receipt.public_token;
         try{ if(window.QRious){ new QRious({ element:document.getElementById('qr'), value:qrUrl, size:120, foreground:'#000000', background:'#ffffff', level:'M' }); } else { document.getElementById('qrLink').textContent=qrUrl; } }
         catch(err){ document.getElementById('qrLink').textContent=qrUrl; } }
       // چاپ مستقیم: با ?print=1 خودکار پرینت می‌گیرد و پنجره بسته می‌شود

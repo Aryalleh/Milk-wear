@@ -3,7 +3,7 @@ import { Router } from 'express';
 import { pool } from '../db.js';
 import { AppError, wrap } from '../util.js';
 import { buildReceiptView } from './receipts.js';
-import { getSettings } from '../print.js';
+import { getSettings, publicBaseUrl } from '../print.js';
 
 const router = Router();
 
@@ -12,6 +12,12 @@ router.get('/logo', wrap(async (req, res) => {
   const s = await getSettings();
   res.setHeader('Cache-Control', 'no-store');
   res.json({ logo: s.brand_logo || null });
+}));
+
+// آدرس پایهٔ عمومی برای ساخت QR در صفحهٔ فاکتور/بارنامه (خالی = همان آدرسِ مرورگر)
+router.get('/base-url', wrap(async (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  res.json({ base_url: (await publicBaseUrl()) || null });
 }));
 
 router.get('/receipt/:token', wrap(async (req, res) => {

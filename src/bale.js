@@ -1,5 +1,6 @@
 // ارتباط با Bot API بله برای ارسال پیام/اطلاع‌رسانی به کاربران
 import { renderUrlToPdf } from './pdf.js';
+import { publicBaseUrl } from './print.js';
 const API = 'https://tapi.bale.ai/bot';
 
 // ارسال سند (PDF) با کپشن
@@ -67,8 +68,8 @@ export async function baleAnswerCallback(callbackId, text = '') {
 }
 
 // لینک رنگیِ فاکتور (نمایش با توکن هش‌شده) — قابل باز شدن داخل بله
-export function receiptColorLink(token) {
-  const base = (process.env.APP_PUBLIC_URL || '').replace(/\/$/, '');
+export async function receiptColorLink(token) {
+  const base = await publicBaseUrl();
   return token && base ? `${base}/r/${token}` : null;
 }
 
@@ -84,7 +85,7 @@ export async function notifyReceipt(person, receipt) {
   if (Number(receipt.purchase_amount) > 0) lines.push(`بدهکار خرید: ${fmt(receipt.purchase_amount)} ریال`);
   lines.push(`مانده کل حساب: ${fmt(Math.abs(receipt.balance_after))} ${receipt.balance_after >= 0 ? '(بستانکار)' : '(بدهکار)'}`);
 
-  const link = receiptColorLink(receipt.public_token);
+  const link = await receiptColorLink(receipt.public_token);
   const base = (process.env.APP_PUBLIC_URL || `http://127.0.0.1:${process.env.PORT || 3000}`).replace(/\/$/, '');
 
   // ۱) تلاش برای ارسال PDF رنگی با کپشن لینک

@@ -35,9 +35,17 @@ export async function getAgentToken() {
   return t;
 }
 
-function qrUrl(token) {
+// آدرس پایهٔ عمومی برای QR و لینک فاکتور: اول از «تنظیمات → چاپ»، بعد از APP_PUBLIC_URL در .env
+export async function publicBaseUrl() {
+  let s = {};
+  try { s = await getSettings(); } catch { /* ignore */ }
+  const v = String(s.public_base_url || process.env.APP_PUBLIC_URL || '').trim();
+  return v.replace(/\/+$/, '');
+}
+
+async function qrUrl(token) {
   if (!token) return null;
-  const base = (process.env.APP_PUBLIC_URL || '').replace(/\/+$/, '');
+  const base = await publicBaseUrl();
   return base ? `${base}/r/${token}` : `/r/${token}`;
 }
 
@@ -95,7 +103,7 @@ export async function buildWaybillPayload(orderId) {
       balance_after: balanceAfter,
       // QR بارنامه به فاکتورِ همین سفارش اشاره می‌کند
       qr_token: receipt?.public_token || null,
-      qr_url: qrUrl(receipt?.public_token),
+      qr_url: await qrUrl(receipt?.public_token),
     },
   };
 }
@@ -132,7 +140,7 @@ export async function buildReceiptPayload(receiptId) {
       milk_amount: Number(rc.milk_amount), purchase_amount: Number(rc.purchase_amount),
       net_amount: Number(rc.net_amount), balance_after: Number(rc.balance_after),
       qr_token: rc.public_token || null,
-      qr_url: qrUrl(rc.public_token),
+      qr_url: await qrUrl(rc.public_token),
     },
   };
 }

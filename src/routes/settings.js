@@ -15,8 +15,13 @@ router.get('/', wrap(async (req, res) => {
 }));
 
 router.put('/:key', requireRole('admin'), wrap(async (req, res) => {
-  const { value } = req.body;
+  let { value } = req.body;
   if (value === undefined) throw new AppError(400, 'مقدار لازم است');
+  if (req.params.key === 'public_base_url') {
+    value = String(value || '').trim().replace(/\/+$/, '');
+    if (value && !/^https?:\/\/[^\s/]+(\/[^\s]*)?$/i.test(value))
+      throw new AppError(400, 'آدرس باید با http:// یا https:// شروع شود، مثل https://milk.example.com');
+  }
   await pool.query(
     `INSERT INTO settings (scope, scope_id, \`key\`, value_json) VALUES ('global', NULL, ?, ?)
      ON DUPLICATE KEY UPDATE value_json = VALUES(value_json)`,
