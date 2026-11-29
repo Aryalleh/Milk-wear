@@ -49,12 +49,15 @@ function head() {
   .row{display:flex;justify-content:space-between;align-items:baseline;gap:8px;font-size:23px;margin:6px 0;}
   .row .k{font-weight:500;}
   .row .v{font-weight:700;text-align:left;}
-  .item{display:flex;justify-content:space-between;align-items:flex-start;gap:8px;margin:10px 0;}
-  .item .nm{font-size:24px;font-weight:800;}
-  .item .qt{font-size:19px;margin-top:2px;}
-  .item .am{font-size:24px;font-weight:800;white-space:nowrap;}
+  .item{margin:12px 0;}
+  .item .top{display:flex;justify-content:space-between;align-items:baseline;gap:10px;flex-wrap:wrap;}
+  .item .nm{font-size:25px;font-weight:800;}
+  .item .qt{font-size:23px;font-weight:800;white-space:nowrap;margin-right:auto;}
+  .item .am{margin-top:6px;text-align:left;}
+  .box{display:inline-block;border:3px solid #000;border-radius:6px;padding:2px 12px;font-size:27px;font-weight:800;white-space:nowrap;}
   .tot{border-top:2px solid #000;margin-top:12px;padding-top:10px;}
-  .tot .big{display:flex;justify-content:space-between;align-items:baseline;font-size:28px;font-weight:800;margin-top:6px;}
+  .tot .big{display:flex;justify-content:space-between;align-items:center;font-size:28px;font-weight:800;margin-top:8px;}
+  .tot .big .box{font-size:28px;}
   .tot .sm{display:flex;justify-content:space-between;font-size:20px;margin:4px 0;}
   .unit{font-size:16px;}
   .qr{text-align:center;margin-top:18px;}
@@ -64,10 +67,17 @@ function head() {
   </style>`;
 }
 
-// یک قلم (شیر یا کالا)
+// یک قلم (شیر یا کالا): بالا نام (راست) + «تعداد × قیمت پایه» (چپ)؛ پایین مبلغ کلِ قلم داخل قاب (چپ)
 function itemRow(nm, qtLine, amount, sign) {
-  return `<div class="item"><div><div class="nm">${esc(nm)}</div><div class="qt">${qtLine}</div></div>
-    <div class="am">${sign || ''}${fmt(amount)}</div></div>`;
+  if (Number(amount) < 0) { amount = -Number(amount); sign = sign === '−' ? '+' : '−'; }
+  return `<div class="item"><div class="top"><span class="nm">${esc(nm)}</span>${qtLine ? `<span class="qt">${qtLine}</span>` : ''}</div>
+    <div class="am"><span class="box" dir="ltr">${sign || ''}${fmt(amount)}</span></div></div>`;
+}
+// «تعداد واحد × قیمت»؛ برای ردیف‌های تک‌مبلغی (مثل بدهی گذشته) خالی
+function qtyLine(it) {
+  const unit = String(it.unit || '').trim();
+  if (Number(it.qty) === 1 && !unit && Number(it.price) === Number(it.amount)) return '';
+  return `${fmt(it.qty)} ${esc(unit)} × ${fmt(it.price)}`.replace(/\s+/g, ' ');
 }
 
 function footer(branch) {
@@ -86,7 +96,7 @@ export async function receiptHTML(p) {
     rows.push(itemRow(lbl, qt, p.milk.amount, '+'));
   }
   for (const it of (p.items || [])) {
-    rows.push(itemRow(it.name, `${fmt(it.qty)} ${esc(it.unit || '')} × ${fmt(it.price)}`, it.amount, '−'));
+    rows.push(itemRow(it.name, qtyLine(it), it.amount, '−'));
   }
   const qr = await qrSvg(p.qr_url);
   return `<!doctype html><html lang="fa" dir="rtl"><head>${head()}</head><body><div class="doc">
@@ -103,7 +113,7 @@ export async function receiptHTML(p) {
     <div class="tot">
       <div class="sm"><span>جمع بستانکار (شیر):</span><span>${fmt(p.milk_amount)}</span></div>
       <div class="sm"><span>جمع بدهکار (خرید):</span><span>${fmt(p.purchase_amount)}</span></div>
-      <div class="big"><span>خالص فاکتور:</span><span>${fmt(p.net_amount)} <span class="unit">ریال</span></span></div>
+      <div class="big"><span>خالص فاکتور:</span><span class="box">${fmt(p.net_amount)} <span class="unit">ریال</span></span></div>
     </div>
     ${qr ? `<div class="qr">${qr}<div class="qrcap">اسکن برای مشاهدهٔ فاکتور · MILKWEAR</div></div>` : ''}
     ${footer(p.branch)}
@@ -112,7 +122,7 @@ export async function receiptHTML(p) {
 
 export async function waybillHTML(p) {
   const rows = (p.items || []).map((it) =>
-    itemRow(it.name, `${fmt(it.qty)} ${esc(it.unit || '')} × ${fmt(it.price)}`, it.amount, '')).join('');
+    itemRow(it.name, qtyLine(it), it.amount, '')).join('');
   const qr = await qrSvg(p.qr_url);
   return `<!doctype html><html lang="fa" dir="rtl"><head>${head()}</head><body><div class="doc">
     <div class="center">
@@ -128,7 +138,7 @@ export async function waybillHTML(p) {
     <div class="row"><span class="k">شماره سفارش:</span><span class="v">${esc(p.order_no)}</span></div>
     <hr class="hr">
     ${rows || '<div class="center sub">قلمی ثبت نشده</div>'}
-    <div class="tot"><div class="big"><span>جمع کل:</span><span>${fmt(p.total)} <span class="unit">ریال</span></span></div></div>
+    <div class="tot"><div class="big"><span>جمع کل:</span><span class="box">${fmt(p.total)} <span class="unit">ریال</span></span></div></div>
     ${qr ? `<div class="qr">${qr}<div class="qrcap">اسکن برای مشاهدهٔ فاکتور · MILKWEAR</div></div>` : ''}
     ${footer(p.branch)}
   </div></body></html>`;

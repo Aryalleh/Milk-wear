@@ -24,6 +24,28 @@ async function getBrowser() {
   return _launching;
 }
 
+// آیا کرومِ سرور در زمانِ مشخص بالا می‌آید؟ (نتیجهٔ منفی چند دقیقه کش می‌شود)
+let _badUntil = 0;
+export function markBrowserBad(ms = 5 * 60 * 1000) { _badUntil = Date.now() + ms; }
+export async function browserReady(timeoutMs = 12000) {
+  if (Date.now() < _badUntil) return false;
+  if (_browser && _browser.connected) return true;
+  try {
+    let t;
+    const ok = await Promise.race([
+      getBrowser().then(() => true),
+      new Promise((r) => { t = setTimeout(() => r(false), timeoutMs); }),
+    ]);
+    clearTimeout(t);
+    if (!ok) markBrowserBad();
+    return ok;
+  } catch (e) {
+    console.error('browserReady:', e.message);
+    markBrowserBad();
+    return false;
+  }
+}
+
 // HTML خودبسنده → بافر PNG (عرض ثابت، ارتفاع بر اساس محتوا)
 export async function renderHtmlToPng(html, width = 576) {
   const browser = await getBrowser();

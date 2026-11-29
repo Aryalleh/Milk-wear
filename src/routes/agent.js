@@ -4,7 +4,7 @@ import { pool } from '../db.js';
 import { getAgentToken, isLightPrint } from '../print.js';
 import { docHTML } from '../thermal.js';
 import { receiptAccount } from './receipts.js';
-import { renderHtmlToPng, renderElementToPng } from '../render.js';
+import { renderHtmlToPng, renderElementToPng, browserReady, markBrowserBad } from '../render.js';
 import { AppError, wrap } from '../util.js';
 
 const router = Router();
@@ -35,10 +35,14 @@ router.post('/poll', wrap(async (req, res) => {
     await conn.commit();
     const payload = typeof job.payload === 'string' ? JSON.parse(job.payload) : (job.payload || {});
     // light=true یعنی ایجنت خودش با PIL رسم کند (بدون کروم/بدون درخواستِ /image)
-    const light = await isLightPrint();
-    // رسمِ سبک توسطِ ایجنتِ فعلی (بدون تغییرِ ایجنت): بدهیِ گذشته و پرداختی به‌صورتِ ردیف به اقلام اضافه
-    // و «جمع کل» = مبلغِ قابل‌پرداختِ کل می‌شود — همان چیزی که ایجنت از قبل چاپ می‌کند.
-    if (light && (job.kind === 'waybill' || job.kind === 'receipt') && job.ref_id) {
+    let light = await isLightPrint();
+    const isDoc = job.kind === 'waybill' || job.kind === 'receipt';
+    // چاپِ سبکِ فاکتور/بارنامه: به‌جای رسم توسطِ ایجنت (چیدمانِ قدیمیِ برعکس)، سرور خودش تمپلیتِ حرارتیِ
+    // راست‌به‌چپ را به تصویر تبدیل می‌کند و ایجنت فقط تصویر را چاپ می‌کند (بدون تغییرِ کدِ ایجنت).
+    // اگر کرومِ سرور در دسترس نبود، همان رسمِ سبکِ ایجنت به‌عنوانِ پشتیبان می‌ماند.
+    if (light && isDoc && await browserReady()) light = false;
+    // بدهیِ گذشته و پرداختی به‌صورتِ ردیف به اقلام اضافه و «جمع کل» = مبلغِ قابل‌پرداختِ کل
+    if (light && isDoc && job.ref_id) {
       try { await addDebtRows(job, payload); } catch (e) { console.error('addDebtRows:', e.message); }
     }
     res.json({ job: { id: job.id, kind: job.kind, copies: job.copies, light, payload } });
@@ -55,7 +59,16 @@ router.get('/jobs/:id/image', wrap(async (req, res) => {
   if (!job) throw new AppError(404, 'کار چاپ یافت نشد');
   const payload = typeof job.payload === 'string' ? JSON.parse(job.payload) : (job.payload || {});
   let png;
-  if (job.kind === 'receipt') {
+  if ((job.kind === 'receipt' || job.kind === 'waybill') && await isLightPrint()) {
+    // تمپلیتِ حرارتیِ سیاه‌سفید (همان داده‌های چاپِ سبک + ردیف‌های بدهی)
+    try {
+      if (job.ref_id) { try { await addDebtRows(job, payload); } catch (e) { console.error('addDebtRows:', e.message); } }
+      png = await renderHtmlToPng(await docHTML({ ...payload, doc: job.kind }), 576);
+    } catch (e) {
+      markBrowserBad();   // تلاشِ بعدیِ همین کار با رسمِ سبکِ ایجنت انجام می‌شود
+      throw e;
+    }
+  } else if (job.kind === 'receipt') {
     png = await renderElementToPng(`/receipt.html?id=${job.ref_id}`, '#card');
   } else if (job.kind === 'waybill') {
     png = await renderElementToPng(`/waybill.html?id=${job.ref_id}`, '#card');
