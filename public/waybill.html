@@ -34,10 +34,14 @@
   const fmt=(n)=>Number(n||0).toLocaleString('fa-IR');
   const MW_CUR=(window.MW_CUR==='toman')?'toman':'rial', CUR_FA=MW_CUR==='toman'?'تومان':'ریال';
   const money=(r)=>fmt(MW_CUR==='toman'?Math.round(Number(r||0)/10):Number(r||0));
+  // یک قلم: بالا نام (راست) + «تعداد × قیمت پایه» (چپ)، درشت؛ پایین مبلغ کلِ قلم داخل قاب (چپ)
+  const itemHTML=(name,qt,amt,cls='text-slate-800')=>`<div class="pb-3 border-b border-dashed border-slate-200 last:border-0">
+    <div class="flex justify-between items-baseline gap-3 flex-wrap"><h3 class="font-black text-slate-800 text-base">${name}</h3>${qt?`<span class="font-bold text-slate-700 text-base whitespace-nowrap mr-auto">${qt}</span>`:''}</div>
+    <div class="mt-2 text-left"><span class="inline-block border-2 border-slate-800 rounded-lg px-3 py-0.5 font-black text-lg ${cls}" dir="ltr">${amt}</span></div></div>`;
   const id=new URLSearchParams(location.search).get('id');
   (async()=>{ const card=document.getElementById('card');
     try{ const r=await fetch('/api/orders/'+id,{credentials:'same-origin'}); if(!r.ok) throw new Error('عدم دسترسی به بارنامه'); const d=await r.json(); const o=d.order;
-      const rows=(d.items||[]).map(i=>`<div class="flex justify-between items-center"><div><h3 class="font-bold text-slate-800 text-sm">${i.product_name}</h3><p class="text-[10px] text-slate-400">${fmt(i.quantity)} ${i.unit||''} × ${money(i.unit_price)}</p></div><span class="font-black text-slate-700 text-sm">${money(i.amount)}</span></div>`).join('');
+      const rows=(d.items||[]).map(i=>itemHTML(i.product_name, `${fmt(i.quantity)} ${i.unit||''} × ${money(i.unit_price)}`, money(i.amount))).join('');
       // برچسبِ مانده: منفی=بدهکار (به ما بدهکار است)، مثبت=بستانکار، صفر=تسویه
       const balLbl=(b)=>{ b=Number(b||0); return b<0?`${money(-b)} <span class="text-[10px]">بدهکار</span>`:(b>0?`${money(b)} <span class="text-[10px]">بستانکار</span>`:'تسویه'); };
       // وضعیت حساب به‌صورت محاسبهٔ مرحله‌به‌مرحله (بدهی مثبت، طلب منفی) — مثلِ فاکتور

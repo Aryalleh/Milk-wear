@@ -37,8 +37,8 @@ router.post('/poll', wrap(async (req, res) => {
     // light=true یعنی ایجنت خودش با PIL رسم کند (بدون کروم/بدون درخواستِ /image)
     let light = await isLightPrint();
     const isDoc = job.kind === 'waybill' || job.kind === 'receipt';
-    // چاپِ سبکِ فاکتور/بارنامه: به‌جای رسم توسطِ ایجنت (چیدمانِ قدیمیِ برعکس)، سرور خودش تمپلیتِ حرارتیِ
-    // راست‌به‌چپ را به تصویر تبدیل می‌کند و ایجنت فقط تصویر را چاپ می‌کند (بدون تغییرِ کدِ ایجنت).
+    // چاپِ سبکِ فاکتور/بارنامه: به‌جای رسم توسطِ ایجنت (چیدمانِ قدیمیِ برعکس)، سرور همان صفحهٔ زیبای
+    // فاکتور/بارنامه را به تصویر تبدیل می‌کند و ایجنت فقط تصویر را چاپ می‌کند (بدون تغییرِ کدِ ایجنت).
     // اگر کرومِ سرور در دسترس نبود، همان رسمِ سبکِ ایجنت به‌عنوانِ پشتیبان می‌ماند.
     if (light && isDoc && await browserReady()) light = false;
     // بدهیِ گذشته و پرداختی به‌صورتِ ردیف به اقلام اضافه و «جمع کل» = مبلغِ قابل‌پرداختِ کل
@@ -59,19 +59,15 @@ router.get('/jobs/:id/image', wrap(async (req, res) => {
   if (!job) throw new AppError(404, 'کار چاپ یافت نشد');
   const payload = typeof job.payload === 'string' ? JSON.parse(job.payload) : (job.payload || {});
   let png;
-  if ((job.kind === 'receipt' || job.kind === 'waybill') && await isLightPrint()) {
-    // تمپلیتِ حرارتیِ سیاه‌سفید (همان داده‌های چاپِ سبک + ردیف‌های بدهی)
+  if (job.kind === 'receipt' || job.kind === 'waybill') {
+    // همان فاکتور/بارنامهٔ زیبایی که با اسکنِ QR دیده می‌شود (نسخهٔ چاپِ سیاه‌سفید)
+    const page = job.kind === 'receipt' ? '/receipt.html' : '/waybill.html';
     try {
-      if (job.ref_id) { try { await addDebtRows(job, payload); } catch (e) { console.error('addDebtRows:', e.message); } }
-      png = await renderHtmlToPng(await docHTML({ ...payload, doc: job.kind }), 576);
+      png = await renderElementToPng(`${page}?id=${job.ref_id}`, '#card');
     } catch (e) {
       markBrowserBad();   // تلاشِ بعدیِ همین کار با رسمِ سبکِ ایجنت انجام می‌شود
       throw e;
     }
-  } else if (job.kind === 'receipt') {
-    png = await renderElementToPng(`/receipt.html?id=${job.ref_id}`, '#card');
-  } else if (job.kind === 'waybill') {
-    png = await renderElementToPng(`/waybill.html?id=${job.ref_id}`, '#card');
   } else if (job.kind === 'statement') {
     png = await renderElementToPng(`/statement.html?${payload.query || ''}`, '#receipt');
   } else if (job.kind === 'manifest') {

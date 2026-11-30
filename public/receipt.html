@@ -40,6 +40,10 @@
   const fmt=(n)=>Number(n||0).toLocaleString('fa-IR');
   const MW_CUR=(window.MW_CUR==='toman')?'toman':'rial', CUR_FA=MW_CUR==='toman'?'تومان':'ریال';
   const money=(r)=>fmt(MW_CUR==='toman'?Math.round(Number(r||0)/10):Number(r||0));
+  // یک قلم: بالا نام (راست) + «تعداد × قیمت پایه» (چپ)، درشت؛ پایین مبلغ کلِ قلم داخل قاب (چپ)
+  const itemHTML=(name,qt,amt,cls='text-slate-800')=>`<div class="pb-3 border-b border-dashed border-slate-200 last:border-0">
+    <div class="flex justify-between items-baseline gap-3 flex-wrap"><h3 class="font-black text-slate-800 text-base">${name}</h3>${qt?`<span class="font-bold text-slate-700 text-base whitespace-nowrap mr-auto">${qt}</span>`:''}</div>
+    <div class="mt-2 text-left"><span class="inline-block border-2 border-slate-800 rounded-lg px-3 py-0.5 font-black text-lg ${cls}" dir="ltr">${amt}</span></div></div>`;
   // حالت: /r/<token> (عمومی) یا ?id=<id> (کارمند/صاحب)
   const pathToken=(location.pathname.match(/^\/r\/([0-9a-f]{32})/)||[])[1];
   const qid=new URLSearchParams(location.search).get('id');
@@ -73,8 +77,8 @@
       const rc=d.receipt;
       let rows='';
       if(d.milk){ const lbl=d.milk.shift==='morning'?'شیر صبح (دامدار)':'شیر شب (دامدار)';
-        rows+=`<div class="flex justify-between items-center"><div><h3 class="font-bold text-slate-800 text-sm">${lbl}</h3><p class="text-[10px] text-slate-400">${fmt(d.milk.weight_kg)} کیلوگرم × ${money(d.milk.price_per_kg)}${d.milk.fat_pct!=null?(' | چربی '+fmt(d.milk.fat_pct)+'٪'):''}</p></div><span class="font-black text-green-600 text-sm">+${money(d.milk.amount)}</span></div>`; }
-      (d.items||[]).forEach(i=>{ rows+=`<div class="flex justify-between items-center"><div><h3 class="font-bold text-slate-800 text-sm">${i.product_name}</h3><p class="text-[10px] text-slate-400">${fmt(i.quantity)} ${i.unit||''} × ${money(i.unit_price)}</p></div><span class="font-black text-red-600 text-sm">-${money(i.amount)}</span></div>`; });
+        rows+=itemHTML(lbl, `${fmt(d.milk.weight_kg)} کیلو × ${money(d.milk.price_per_kg)}`+(d.milk.fat_pct!=null?(' | چربی '+fmt(d.milk.fat_pct)+'٪'):''), '+'+money(d.milk.amount), 'text-green-600'); }
+      (d.items||[]).forEach(i=>{ rows+=itemHTML(i.product_name, `${fmt(i.quantity)} ${i.unit||''} × ${money(i.unit_price)}`, '-'+money(i.amount), 'text-red-600'); });
       const QR_BASE=await fetch('/api/public/base-url').then(r=>r.ok?r.json():{}).then(x=>x.base_url).catch(()=>null);
       const qrUrl=(QR_BASE||location.origin)+'/r/'+rc.public_token;
       const LOGO=await fetch('/api/public/logo').then(r=>r.ok?r.json():{}).then(x=>x.logo).catch(()=>null);
@@ -94,7 +98,7 @@
           <div class="flex justify-between text-xs"><span class="text-slate-500">جمع بستانکار (شیر):</span><span class="font-bold">${money(rc.milk_amount)}</span></div>
           ${d.packaging_total?`<div class="flex justify-between text-xs"><span class="text-slate-500">هزینهٔ ظرف/بسته‌بندی:</span><span class="font-bold">${money(d.packaging_total)}</span></div>`:''}
           <div class="flex justify-between text-xs"><span class="text-slate-500">جمع بدهکار (خرید):</span><span class="font-bold">${money(rc.purchase_amount)}</span></div>
-          <div class="flex justify-between items-center border-t border-slate-200 pt-3"><span class="font-black text-slate-800">خالص فاکتور:</span><span class="text-xl font-black text-green-700">${money(rc.net_amount)} <span class="text-[10px]">${CUR_FA}</span></span></div>
+          <div class="flex justify-between items-center border-t border-slate-200 pt-3"><span class="font-black text-slate-800">خالص فاکتور:</span><span class="text-xl font-black text-green-700 border-2 border-slate-800 rounded-lg px-3 py-0.5">${money(rc.net_amount)} <span class="text-[10px]">${CUR_FA}</span></span></div>
         </div>
         ${acctBox(d.account)}
         <div class="mt-8 text-center"><canvas id="qr" class="mx-auto"></canvas><p id="qrLink" class="text-[10px] text-slate-400 mt-2 font-bold tracking-widest">اسکن برای مشاهدهٔ فاکتور · MILKWEAR</p></div>
