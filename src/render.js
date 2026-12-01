@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// Copyright (c) 2026 Aryalleh (https://github.com/Aryalleh)
+// Required Notice: keep this header in all copies. Noncommercial use only; see LICENSE and NOTICE. [id: 8b463744-6dd1-4479-9e2a-35f8cab84656]
 // رندر HTML به PNG با کروم بی‌سر (یک نمونهٔ مرورگر که بازاستفاده می‌شود)
 import { RENDER_TOKEN } from './internal.js';
 

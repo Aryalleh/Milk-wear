@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// Copyright (c) 2026 Aryalleh (https://github.com/Aryalleh)
+// Required Notice: keep this header in all copies. Noncommercial use only; see LICENSE and NOTICE. [id: 8b463744-6dd1-4479-9e2a-35f8cab84656]
 import { currentJalaliMonth, toJalaliDate } from './util.js';
 
 // شمارهٔ سفارش روزانه و ساده برای راننده: مثل 14050603-3 (تاریخ شمسی + شمارهٔ روز)

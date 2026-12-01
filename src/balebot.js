@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// Copyright (c) 2026 Aryalleh (https://github.com/Aryalleh)
+// Required Notice: keep this header in all copies. Noncommercial use only; see LICENSE and NOTICE. [id: 8b463744-6dd1-4479-9e2a-35f8cab84656]
 // ربات دوطرفهٔ بله: ادمین یک پیام را فوروارد می‌کند، ربات آیدی عددیِ فرستندهٔ اصلی را
 // می‌گیرد و می‌پرسد به کدام «مشتری/دامدار/کارمند» متصل شود؛ سپس bale_user_id را ست می‌کند.
 // با long-polling کار می‌کند (بدون webhook/دامنه/HTTPS). فقط یک نمونه باید poll کند.

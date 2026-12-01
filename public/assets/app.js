@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// Copyright (c) 2026 Aryalleh (https://github.com/Aryalleh)
+// Required Notice: keep this header in all copies. Noncommercial use only; see LICENSE and NOTICE. [id: 8b463744-6dd1-4479-9e2a-35f8cab84656]
 /* ---------- پیکربندی Tailwind (باید قبل از اسکن Tailwind اجرا شود) ---------- */
 if (window.tailwind) tailwind.config = { theme: { extend: {
   colors: { dairy: { leaf:'#2d6a4f', dark:'#1b4332', moss:'#1b4332', bg:'#f3f4f6', ink:'#1e293b',
