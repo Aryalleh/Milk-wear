@@ -3,7 +3,7 @@ import crypto from 'crypto';
 import { pool, withTx } from '../db.js';
 import { postTransaction, nextOrderNo, recomputeBalance, voidTransactionsBySource } from '../ledger.js';
 import { assertDayOpen, recordDay } from '../dayclose.js';
-import { enqueueReceipt } from '../print.js';
+import { enqueueReceipt, loadManifest, manifestRange } from '../print.js';
 import { canCreateDelivery } from '../access.js';
 import { consumePackaging, restorePackagingForOrder } from '../packaging.js';
 import { getSettings } from '../print.js';
@@ -18,26 +18,30 @@ import { AppError, wrap, currentJalaliMonth, toJalaliDate } from '../util.js';
 
 const router = Router();
 
-// فهرست سفارش‌ها (کارمند) — با فیلتر وضعیت/کانال + ماندهٔ حساب طرف
+// فهرست سفارش‌ها (کارمند) — با فیلتر وضعیت/کانال/تاریخ + ماندهٔ حساب طرف
 router.get('/', wrap(async (req, res) => {
   if (req.user.kind !== 'staff') throw new AppError(403, 'دسترسی مجاز نیست');
-  const { status, channel, fulfillment, from, to, include_pending, person_id } = req.query;
+  const { status, channel, fulfillment, include_pending, all_days, person_id } = req.query;
+  const { from, to } = manifestRange(req.query);
   const where = ['o.deleted_at IS NULL'], params = [];
   if (person_id) { where.push('o.person_id = ?'); params.push(Number(person_id)); }
   if (status) { where.push('o.status = ?'); params.push(status); }
   if (channel) { where.push('o.channel = ?'); params.push(channel); }
   if (fulfillment) { where.push('o.fulfillment_type = ?'); params.push(fulfillment); }
-  // بازهٔ تاریخ روی ordered_at؛ با include_pending سفارش‌های تحویل‌نشدهٔ هر روزی هم دیده می‌شوند
-  const dateConds = [];
-  if (from) { dateConds.push('DATE(o.ordered_at) >= ?'); params.push(from); }
-  if (to) { dateConds.push('DATE(o.ordered_at) <= ?'); params.push(to); }
-  if (dateConds.length) {
-    if (include_pending === '1' && !status) {
-      where.push(`((${dateConds.join(' AND ')}) OR o.status IN ('draft','queued','confirmed'))`);
+  // بازهٔ تاریخ روی ordered_at: فقط سفارش‌های همان روزها.
+  // include_pending=1 (وقتی بازه امروز را دارد): سفارش‌های تحویل‌نشدهٔ «روزهای قبل از بازه» هم برمی‌گردند
+  // تا صفِ بار گم نشود؛ صفحه آن‌ها را جدا نشان می‌دهد.
+  if (from) {
+    if (include_pending === '1') {
+      where.push("(DATE(o.ordered_at) BETWEEN ? AND ? OR (DATE(o.ordered_at) < ? AND o.status IN ('draft','queued','confirmed')))");
+      params.push(from, to, from);
     } else {
-      where.push(...dateConds);
+      where.push('DATE(o.ordered_at) BETWEEN ? AND ?');
+      params.push(from, to);
     }
-  } else if (!status && !person_id) {
+  } else if (all_days === '1' || status || person_id) {
+    // بدون قید تاریخ
+  } else {
     // پیش‌فرض (بدون فیلتر وضعیت/تاریخ): فقط سفارش‌های امروز + تحویل‌نشده‌ها.
     // سفارش‌های تکمیل‌شدهٔ روزهای قبل در منو نمایش داده نمی‌شوند (از گزارش قابل دیدن‌اند).
     where.push("(DATE(o.ordered_at) = CURDATE() OR o.status IN ('draft','queued','confirmed'))");
@@ -45,6 +49,7 @@ router.get('/', wrap(async (req, res) => {
   const [rows] = await pool.query(
     `SELECT o.id, o.order_no, o.waybill_no, o.channel, o.fulfillment_type, o.status,
             o.total_amount, o.paid_amount, o.ordered_at, o.destination, o.person_id,
+            DATE_FORMAT(o.ordered_at,'%Y-%m-%d') AS ymd, DATE_FORMAT(o.ordered_at,'%H:%i') AS hm,
             p.fullname, p.mobile,
             COALESCE(ab.current_balance,0) AS balance,
             (SELECT rc.id FROM receipts rc WHERE rc.order_id = o.id LIMIT 1) AS receipt_id,
@@ -52,33 +57,30 @@ router.get('/', wrap(async (req, res) => {
                      AND (dc.branch_id = o.branch_id OR dc.branch_id IS NULL)) AS locked
        FROM orders o JOIN persons p ON p.id = o.person_id
        LEFT JOIN account_balances ab ON ab.person_id = o.person_id
-      WHERE ${where.join(' AND ')} ORDER BY o.id DESC LIMIT 300`, params);
+      WHERE ${where.join(' AND ')} ORDER BY o.ordered_at DESC, o.id DESC LIMIT ${from ? 2000 : 300}`, params);
   res.json(rows);
 }));
 
-// مانیفست بارگیری: تجمیع اقلامِ سفارش‌های تحویلیِ در انتظار (چه چیزی و چقدر باید بار زد)
+// شمارِ سفارش‌های هر روز در یک بازه (برای نوارِ روزها در صفحهٔ سفارش‌ها)
+router.get('/days', wrap(async (req, res) => {
+  if (req.user.kind !== 'staff') throw new AppError(403, 'دسترسی مجاز نیست');
+  const { from, to } = manifestRange(req.query);
+  if (!from) throw new AppError(400, 'بازهٔ تاریخ لازم است (YYYY-MM-DD)');
+  const [rows] = await pool.query(
+    `SELECT DATE_FORMAT(o.ordered_at,'%Y-%m-%d') AS day, COUNT(*) AS n, SUM(o.total_amount) AS total,
+            SUM(o.status IN ('draft','queued','confirmed')) AS pending
+       FROM orders o
+      WHERE o.deleted_at IS NULL AND o.status <> 'canceled' AND o.channel <> 'farmer'
+        AND DATE(o.ordered_at) BETWEEN ? AND ?
+      GROUP BY DATE_FORMAT(o.ordered_at,'%Y-%m-%d') ORDER BY day`, [from, to]);
+  res.json(rows.map((r) => ({ day: r.day, count: Number(r.n), total: Number(r.total || 0), pending: Number(r.pending || 0) })));
+}));
+
+// مانیفست بارگیری: تجمیع اقلامِ سفارش‌های ارسالی (چه چیزی و چقدر باید بار زد)
+// ?from&to → سفارش‌های همان روز/بازه با تفکیک روز؛ بدون تاریخ → همهٔ تحویل‌نشده‌ها
 router.get('/manifest', wrap(async (req, res) => {
   if (req.user.kind !== 'staff') throw new AppError(403, 'دسترسی مجاز نیست');
-  // سفارش‌های ارسالیِ آماده (نه تحویل‌شده/لغو)
-  const [orders] = await pool.query(
-    `SELECT id, order_no FROM orders
-      WHERE deleted_at IS NULL AND fulfillment_type='delivery'
-        AND status IN ('queued','confirmed') ORDER BY id`);
-  const ids = orders.map((o) => o.id);
-  let items = [];
-  if (ids.length) {
-    const [rows] = await pool.query(
-      `SELECT p.id AS product_id, p.name AS product_name, u.symbol AS unit,
-              SUM(oi.quantity) AS qty, SUM(oi.amount) AS amount
-         FROM order_items oi JOIN orders o ON o.id = oi.order_id
-         JOIN products p ON p.id = oi.product_id
-         LEFT JOIN units u ON u.id = p.unit_id
-        WHERE oi.order_id IN (${ids.map(() => '?').join(',')})
-        GROUP BY p.id ORDER BY qty DESC`, ids);
-    items = rows.map((r) => ({ product_name: r.product_name, unit: r.unit || '', qty: Number(r.qty), amount: Number(r.amount) }));
-  }
-  const total = items.reduce((s, i) => s + i.amount, 0);
-  res.json({ order_count: ids.length, order_ids: ids, items, total });
+  res.json(await loadManifest(req.query));
 }));
 
 // تغییر وضعیت سادهٔ سفارش

@@ -195,24 +195,83 @@ export async function enqueueStatement(query, copies = 1) {
   return enqueuePrint({ kind: 'statement', refType: 'none', refId: null, branchId: null, copies, payload });
 }
 
-// دادهٔ کاملِ مانیفست
-export async function buildManifestPayload() {
-  const [orders] = await pool.query("SELECT id FROM orders WHERE deleted_at IS NULL AND fulfillment_type='delivery' AND status IN ('queued','confirmed')");
-  const ids = orders.map((o) => o.id); let items = [];
-  if (ids.length) {
-    const [rows] = await pool.query(
-      `SELECT p.name product_name, u.symbol unit, SUM(oi.quantity) qty, SUM(oi.amount) amount
-         FROM order_items oi JOIN orders o ON o.id=oi.order_id JOIN products p ON p.id=oi.product_id
-         LEFT JOIN units u ON u.id=p.unit_id WHERE oi.order_id IN (${ids.map(() => '?').join(',')}) GROUP BY p.id ORDER BY qty DESC`, ids);
-    items = rows.map((r) => ({ name: r.product_name, unit: r.unit || '', qty: Number(r.qty), amount: Number(r.amount) }));
-  }
-  const [[branch]] = await pool.query('SELECT name, phone, address FROM branches ORDER BY id LIMIT 1');
-  return { doc: 'manifest', title: 'مانیفست', branch: branch || {}, order_count: ids.length, items, total: items.reduce((s, i) => s + i.amount, 0) };
+// بازهٔ تاریخِ مانیفست از ورودی (YYYY-MM-DD). اگر فقط یکی داده شود، همان یک روز است.
+export function manifestRange(src = {}) {
+  const ok = (d) => typeof d === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(d);
+  let from = ok(src.from) ? src.from : null;
+  let to = ok(src.to) ? src.to : null;
+  if (from && !to) to = from;
+  if (to && !from) from = to;
+  if (from && to && from > to) [from, to] = [to, from];
+  return { from, to };
 }
 
-// مانیفست بارگیری (اسنپ‌شات لحظه‌ای)
-export async function enqueueManifest(copies = 1) {
-  const payload = await buildManifestPayload();
+// عنوانِ کوتاهِ بازه برای چاپ: «۱۴۰۵/۰۹/۰۶» یا «۱۴۰۵/۰۹/۰۱ تا ۱۴۰۵/۰۹/۱۰»
+function rangeLabel({ from, to }) {
+  if (!from) return '';
+  const a = toJalaliDate(from), b = toJalaliDate(to);
+  return a === b ? a : `${a} تا ${b}`;
+}
+
+// دادهٔ مانیفست:
+// - با بازهٔ تاریخ: همهٔ سفارش‌های ارسالیِ ثبت‌شده در آن روزها (به‌جز لغو/پیش‌نویس)، با تفکیکِ روز
+// - بدون بازه: همهٔ سفارش‌های ارسالیِ تحویل‌نشده (رفتار قبلی)
+export async function loadManifest(range = {}) {
+  const { from, to } = manifestRange(range);
+  // خریدِ دامدار (channel=farmer) بار ارسالی نیست و در فهرست سفارش‌ها هم نمی‌آید
+  const where = ["o.deleted_at IS NULL", "o.fulfillment_type='delivery'", "o.channel <> 'farmer'"], params = [];
+  if (from) {
+    where.push("o.status NOT IN ('canceled','draft')", 'DATE(o.ordered_at) BETWEEN ? AND ?');
+    params.push(from, to);
+  } else {
+    where.push("o.status IN ('queued','confirmed')");
+  }
+  const [orders] = await pool.query(
+    `SELECT o.id, DATE_FORMAT(o.ordered_at,'%Y-%m-%d') AS day, o.total_amount
+       FROM orders o WHERE ${where.join(' AND ')} ORDER BY o.ordered_at, o.id`, params);
+  const ids = orders.map((o) => o.id);
+  let items = [];
+  if (ids.length) {
+    const [rows] = await pool.query(
+      `SELECT p.id product_id, p.name product_name, u.symbol unit, SUM(oi.quantity) qty, SUM(oi.amount) amount
+         FROM order_items oi JOIN products p ON p.id=oi.product_id
+         LEFT JOIN units u ON u.id=p.unit_id WHERE oi.order_id IN (${ids.map(() => '?').join(',')})
+        GROUP BY p.id, p.name, u.symbol ORDER BY qty DESC`, ids);
+    items = rows.map((r) => ({
+      product_id: r.product_id, product_name: r.product_name, name: r.product_name,
+      unit: r.unit || '', qty: Number(r.qty), amount: Number(r.amount),
+    }));
+  }
+  const byDay = new Map();
+  for (const o of orders) {
+    const d = byDay.get(o.day) || { day: o.day, jalali: toJalaliDate(o.day), order_count: 0, total: 0 };
+    d.order_count++; d.total += Number(o.total_amount);
+    byDay.set(o.day, d);
+  }
+  return {
+    from, to, label: rangeLabel({ from, to }),
+    order_count: ids.length, order_ids: ids, items,
+    total: items.reduce((s, i) => s + i.amount, 0),
+    days: [...byDay.values()],
+  };
+}
+
+// دادهٔ کاملِ مانیفست برای چاپ
+export async function buildManifestPayload(range = {}) {
+  const m = await loadManifest(range);
+  const [[branch]] = await pool.query('SELECT name, phone, address FROM branches ORDER BY id LIMIT 1');
+  const q = new URLSearchParams();
+  if (m.from) { q.set('from', m.from); q.set('to', m.to); }
+  return {
+    doc: 'manifest', title: m.label ? `مانیفست ${m.label}` : 'مانیفست', branch: branch || {},
+    query: q.toString(), from: m.from, to: m.to,
+    order_count: m.order_count, items: m.items, days: m.days, total: m.total,
+  };
+}
+
+// مانیفست بارگیری (اسنپ‌شات لحظه‌ای) — برای یک روز/بازه یا همهٔ تحویل‌نشده‌ها
+export async function enqueueManifest(copies = 1, range = {}) {
+  const payload = await buildManifestPayload(range);
   return enqueuePrint({ kind: 'manifest', refType: 'none', refId: null, branchId: null, copies, payload });
 }
 

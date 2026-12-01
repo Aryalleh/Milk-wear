@@ -5,6 +5,7 @@ import { requireRole } from '../auth.js';
 import { AppError, wrap } from '../util.js';
 import {
   enqueueWaybill, enqueueReceipt, enqueueStatement, enqueueManifest, enqueuePrint, runBatchNow, getAgentToken, getSettings,
+  manifestRange,
 } from '../print.js';
 import { renderElementToPng } from '../render.js';
 
@@ -71,9 +72,9 @@ router.post('/statement', wrap(async (req, res) => {
   res.status(201).json({ ok: true, job_id: id });
 }));
 
-// چاپ مانیفست بارگیری (به صف ایجنت)
+// چاپ مانیفست بارگیری (به صف ایجنت) — body: {from, to} برای یک روز/بازه؛ خالی = همهٔ تحویل‌نشده‌ها
 router.post('/manifest', wrap(async (req, res) => {
-  const id = await enqueueManifest();
+  const id = await enqueueManifest(1, manifestRange(req.body || {}));
   res.status(201).json({ ok: true, job_id: id });
 }));
 
@@ -83,7 +84,10 @@ router.get('/preview', wrap(async (req, res) => {
   let png;
   if (kind === 'receipt') png = await renderElementToPng(`/receipt.html?id=${Number(req.query.id)}`, '#card');
   else if (kind === 'waybill') png = await renderElementToPng(`/waybill.html?id=${Number(req.query.id)}`, '#card');
-  else if (kind === 'manifest') png = await renderElementToPng('/manifest.html', '#card');
+  else if (kind === 'manifest') {
+    const { from, to } = manifestRange(req.query);
+    png = await renderElementToPng(from ? `/manifest.html?from=${from}&to=${to}` : '/manifest.html', '#card');
+  }
   else if (kind === 'statement') {
     const p = new URLSearchParams();
     p.set('person_id', String(Number(req.query.person_id)));

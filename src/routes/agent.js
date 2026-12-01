@@ -71,7 +71,8 @@ router.get('/jobs/:id/image', wrap(async (req, res) => {
   } else if (job.kind === 'statement') {
     png = await renderElementToPng(`/statement.html?${payload.query || ''}`, '#receipt');
   } else if (job.kind === 'manifest') {
-    png = await renderElementToPng('/manifest.html', '#card');
+    // همان روز/بازه‌ای که هنگام ثبتِ چاپ انتخاب شده بود (payload.query)
+    png = await renderElementToPng(payload.query ? `/manifest.html?${payload.query}` : '/manifest.html', '#card');
   } else {
     // test و سایر: از تمپلیت خودبسندهٔ حرارتی
     png = await renderHtmlToPng(await docHTML(payload), 576);

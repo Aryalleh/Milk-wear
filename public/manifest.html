@@ -33,27 +33,41 @@
   const fmt=(n)=>Number(n||0).toLocaleString('fa-IR');
   const MW_CUR=(window.MW_CUR==='toman')?'toman':'rial', CUR_FA=MW_CUR==='toman'?'تومان':'ریال';
   const money=(r)=>fmt(MW_CUR==='toman'?Math.round(Number(r||0)/10):Number(r||0));
+  // ?from=YYYY-MM-DD&to=YYYY-MM-DD → مانیفستِ همان روز/بازه؛ بدون آن → همهٔ تحویل‌نشده‌ها
+  const QS=new URLSearchParams(location.search), RQ=new URLSearchParams();
+  ['from','to'].forEach(k=>{ const v=QS.get(k); if(/^\d{4}-\d{2}-\d{2}$/.test(v||'')) RQ.set(k,v); });
+  const faDay=(iso,opts)=>{ try{ return new Intl.DateTimeFormat('fa-IR-u-ca-persian',opts).format(new Date(iso+'T12:00:00')); }catch(e){ return iso; } };
   (async()=>{ const card=document.getElementById('card');
     try{
       const [m,branches,LOGO]=await Promise.all([
-        fetch('/api/orders/manifest',{credentials:'same-origin'}).then(r=>{ if(!r.ok) throw new Error('عدم دسترسی به مانیفست'); return r.json(); }),
+        fetch('/api/orders/manifest'+(RQ.toString()?'?'+RQ:''),{credentials:'same-origin'}).then(r=>{ if(!r.ok) throw new Error('عدم دسترسی به مانیفست'); return r.json(); }),
         fetch('/api/branches',{credentials:'same-origin'}).then(r=>r.ok?r.json():[]).catch(()=>[]),
         fetch('/api/public/logo').then(r=>r.ok?r.json():{}).then(x=>x.logo).catch(()=>null),
       ]);
       const b=branches[0]||{};
       const rows=(m.items||[]).map(i=>`<div class="flex justify-between items-center"><div><h3 class="font-bold text-slate-800 text-sm">${i.product_name}</h3><p class="text-[10px] text-slate-400">ارزش: ${money(i.amount)} ${CUR_FA}</p></div><span class="font-black text-blue-700 text-base">${fmt(i.qty)} ${i.unit||''}</span></div>`).join('');
+      // عنوانِ تاریخ: یک روز، یک بازه، یا امروز (برای «همهٔ تحویل‌نشده‌ها»)
+      const dOpts={weekday:'long',day:'numeric',month:'long',year:'numeric'};
+      const dateLine = !m.from ? new Date().toLocaleDateString('fa-IR')
+        : (m.from===m.to ? faDay(m.from,dOpts) : `${faDay(m.from,{day:'numeric',month:'long'})} تا ${faDay(m.to,{day:'numeric',month:'long',year:'numeric'})}`);
+      const scope = !m.from ? 'همهٔ سفارش‌های ارسالیِ تحویل‌نشده' : (m.from===m.to ? 'سفارش‌های ارسالیِ این روز' : 'سفارش‌های ارسالیِ این بازه');
+      // تفکیکِ روز (فقط برای بازهٔ چندروزه)
+      const dayRows = (m.from && m.from!==m.to && (m.days||[]).length) ? `<div class="border-b border-dashed border-slate-200 pb-4 mb-6">
+          <p class="text-xs font-bold text-slate-500 mb-2">به تفکیک روز</p>
+          <div class="space-y-1 text-xs">${m.days.map(d=>`<div class="flex justify-between"><span class="text-slate-600">${faDay(d.day,{weekday:'long',day:'numeric',month:'long'})}</span><span class="font-bold text-slate-800">${fmt(d.order_count)} سفارش · ${money(d.total)}</span></div>`).join('')}</div></div>` : '';
       card.innerHTML=`
         <div class="absolute -top-3 left-0 right-0 flex justify-around">${'<div class="w-6 h-6 rounded-full bg-[#f1f5f9]"></div>'.repeat(5)}</div>
         <div class="text-center mt-4 mb-6">
           ${LOGO?`<img src="${LOGO}" class="w-16 h-16 object-contain mx-auto mb-4">`:`<div class="w-16 h-16 bg-blue-50 text-blue-700 rounded-2xl flex items-center justify-center mx-auto mb-4 text-2xl"><i class="fa-solid fa-truck-ramp-box"></i></div>`}
           <h2 class="text-xl font-black text-slate-800">لبنیات سنتی کلاچی</h2>
           <span class="inline-block mt-2 bg-blue-600 text-white text-xs font-black px-4 py-1 rounded-full">مانیفست</span>
-          <p class="text-xs text-slate-400 mt-2">${new Date().toLocaleDateString('fa-IR')}</p>
+          <p class="text-sm font-bold text-slate-600 mt-2">${dateLine}</p>
         </div>
         <div class="space-y-3 border-b border-dashed border-slate-200 pb-6 mb-6 text-sm">
           <div class="flex justify-between"><span class="text-slate-400">تعداد سفارش:</span><span class="font-bold text-slate-800">${fmt(m.order_count)}</span></div>
-          <div class="flex justify-between"><span class="text-slate-400">شرح:</span><span class="font-bold text-slate-800">اقلامِ آمادهٔ بارگیری</span></div>
+          <div class="flex justify-between"><span class="text-slate-400">شرح:</span><span class="font-bold text-slate-800">${scope}</span></div>
         </div>
+        ${dayRows}
         <div class="space-y-4 mb-6">${rows||'<p class="text-center text-slate-400 text-sm">سفارشی برای بار نیست</p>'}</div>
         <div class="bg-slate-50 p-4 rounded-2xl flex justify-between items-center"><span class="font-black text-slate-800">ارزش کل بار:</span><span class="text-lg font-black text-blue-700">${money(m.total)} <span class="text-[10px]">${CUR_FA}</span></span></div>
         <p class="text-[11px] text-slate-400 text-center mt-6">راننده لطفاً اقلام بالا را بار بزند · MILKWEAR</p>`;
