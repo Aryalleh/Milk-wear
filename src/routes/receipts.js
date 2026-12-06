@@ -179,8 +179,35 @@ export async function receiptAccount(rc) {
     const [[pp]] = await pool.query(`SELECT ${signed} p FROM transactions WHERE status='active' AND source_type='payment' AND source_id=?`, [rc.payment_id]);
     paid = Number(pp.p); effect -= paid;
   }
-  const previous = Number(bf.b);
-  return { previous, effect, paid, after: previous + effect + paid, current };
+  let previous = Number(bf.b);
+
+  // پرداخت/اعتباری که «بعد از ثبتِ این فاکتور» در حساب ثبت شده (مثلاً تسویهٔ بدهیِ قبلی بعد از صدورِ فاکتور)
+  // باید روی همین فاکتور دیده شود؛ وگرنه بارنامه/فاکتوری که بعداً چاپ می‌شود بدهیِ قدیمی را نشان می‌دهد.
+  //  - فقط تا قبل از فاکتورِ بعدیِ همین شخص (پرداختِ فاکتورهای بعدی به این فاکتور نسبت داده نمی‌شود)
+  //  - پرداخت‌های هنگامِ فروش/تحویل حساب نمی‌شوند (جزوِ پرداختیِ خودِ فاکتورها هستند)
+  //  - اول بدهیِ قبلی را صاف می‌کند، باقی‌مانده «پرداختی» همین فاکتور حساب می‌شود
+  const own = `(${conds.join(' OR ')})`;
+  const [[nx]] = await pool.query(
+    `SELECT MIN(id) id FROM transactions
+      WHERE person_id=? AND id > ? AND tx_type IN ('PRODUCT_SALE','FEED_SALE','MILK_DELIVERY') AND NOT ${own}`,
+    [rc.person_id, anc.id, ...params]);
+  const [[lc]] = await pool.query(
+    `SELECT COALESCE(SUM(t.amount),0) c
+       FROM transactions t LEFT JOIN payments p ON t.source_type='payment' AND p.id=t.source_id
+      WHERE t.person_id=? AND t.status='active' AND t.direction='credit' AND t.id > ? AND t.id < ?
+        AND t.source_type IN ('payment','manual') AND t.tx_type <> 'VOID'
+        AND NOT (t.source_type='payment' AND (COALESCE(p.note,'') LIKE 'دریافت هنگام%' OR COALESCE(p.note,'')='فروش فروشگاهی'
+                 OR p.id IN (SELECT payment_id FROM receipts WHERE payment_id IS NOT NULL)))
+        AND NOT ${own.replace(/source_/g, 't.source_')}`,
+    [rc.person_id, anc.id, nx?.id || Number.MAX_SAFE_INTEGER, ...params]);
+  const later = Number(lc.c || 0);
+  if (later > 0) {
+    const oldDebt = Math.max(-previous, 0);
+    const toOld = Math.min(oldDebt, later);
+    previous += toOld;              // بدهیِ قبلی کم می‌شود
+    paid += later - toOld;          // باقی‌مانده = پرداختِ همین فاکتور
+  }
+  return { previous, effect, paid, after: previous + effect + paid, current, later_payments: later };
 }
 
 // ساخت نمای کامل فاکتور از روی رکورد (مشترک بین نمای کارمند و عمومی)
