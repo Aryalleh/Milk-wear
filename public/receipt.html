@@ -49,7 +49,10 @@
     <div class="mt-2 text-left"><span class="inline-block border-2 border-slate-800 rounded-lg px-3 py-0.5 font-black text-lg ${cls}" dir="ltr">${amt}</span></div></div>`;
   // حالت: /r/<token> (عمومی) یا ?id=<id> (کارمند/صاحب)
   const pathToken=(location.pathname.match(/^\/r\/([0-9a-f]{32})/)||[])[1];
-  const qid=new URLSearchParams(location.search).get('id');
+  let qid=new URLSearchParams(location.search).get('id');
+  // لوگو و آدرسِ QR یک‌بار گرفته و نگه داشته می‌شوند (صفحهٔ گرم برای پیش‌نمایش‌های پشت‌سرهم)
+  const _once={}; const once=(u,k)=>(_once[u]||(_once[u]=fetch(u).then(r=>r.ok?r.json():{}).then(x=>x[k]).catch(()=>null)));
+
   // وضعیت حساب: منفی = بدهکار، مثبت = بستانکار
   const balTxt=(v)=>{ v=Number(v||0); return v<0?`${money(-v)} <span class="text-[10px]">${CUR_FA} بدهکار</span>`:(v>0?`${money(v)} <span class="text-[10px]">${CUR_FA} بستانکار</span>`:'تسویه'); };
   // وضعیت حساب به‌صورت محاسبهٔ مرحله‌به‌مرحله (بدهی = مثبت، طلب = منفی)
@@ -71,7 +74,8 @@
       <div class="flex justify-between items-center mt-2 pt-2 border-t-2 border-slate-800"><span class="flex items-center gap-2"><span class="w-5 text-center font-black">=</span><span class="font-black text-base">${finD>0?'بدهی نهایی':finD<0?'طلب نهایی':'حساب تسویه'}</span></span><span class="text-lg font-black ${finD>0?'text-red-600':'text-green-700'}">${D(finD)}</span></div>
       ${(-Number(a.current))!==finD?`<div class="flex justify-between text-[11px] text-slate-400 mt-2"><span>${L(-Number(a.current),'بدهیِ امروز (با خریدهای بعدی)','طلبِ امروز (با خریدهای بعدی)')}:</span><span>${D(-Number(a.current))}</span></div>`:''}
     </div>`; };
-  (async()=>{
+  // قابلِ فراخوانیِ دوباره: پیش‌نمایشِ روی دستگاه همین صفحه را باز نگه می‌دارد و فقط سندِ تازه را نشان می‌دهد
+  window.mwShow=async(newId)=>{ if(newId!=null) qid=String(newId);
     const card=document.getElementById('card');
     try{
       let d;
@@ -82,9 +86,9 @@
       if(d.milk){ const lbl=d.milk.shift==='morning'?'شیر صبح (دامدار)':'شیر شب (دامدار)';
         rows+=itemHTML(lbl, `${fmt(d.milk.weight_kg)} کیلو × ${money(d.milk.price_per_kg)}`+(d.milk.fat_pct!=null?(' | چربی '+fmt(d.milk.fat_pct)+'٪'):''), '+'+money(d.milk.amount), 'text-green-600'); }
       (d.items||[]).forEach(i=>{ rows+=itemHTML(i.product_name, `${fmt(i.quantity)} ${i.unit||''} × ${money(i.unit_price)}`, '-'+money(i.amount), 'text-red-600'); });
-      const QR_BASE=await fetch('/api/public/base-url').then(r=>r.ok?r.json():{}).then(x=>x.base_url).catch(()=>null);
+      const QR_BASE=await once('/api/public/base-url','base_url');
       const qrUrl=(QR_BASE||location.origin)+'/r/'+rc.public_token;
-      const LOGO=await fetch('/api/public/logo').then(r=>r.ok?r.json():{}).then(x=>x.logo).catch(()=>null);
+      const LOGO=await once('/api/public/logo','logo');
       card.innerHTML=`
         <div class="absolute -top-3 left-0 right-0 flex justify-around">${'<div class="w-6 h-6 rounded-full bg-[#f1f5f9]"></div>'.repeat(5)}</div>
         <div class="text-center mt-4 mb-8">
@@ -120,7 +124,9 @@
         setTimeout(()=>window.print(),350);
       }
     }catch(e){ card.innerHTML='<div class="text-center text-red-500 py-16">'+e.message+'</div>'; }
-  })();
+  };
+  // ?warm=1: صفحهٔ آمادهٔ پس‌زمینه — تا فراخوانیِ mwShow(id) چیزی بارگذاری نمی‌شود
+  if(new URLSearchParams(location.search).get('warm')!=='1') mwShow();
 </script>
 </body>
 </html>

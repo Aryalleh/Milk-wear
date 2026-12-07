@@ -144,39 +144,100 @@ function renderLauncher(el){ const items=accessiblePages().filter(n=>n.key!=='da
 const MW_PRINT_W = 576;
 function mwPageFor(previewUrl){
   const q=new URLSearchParams((previewUrl.split('?')[1])||''), kind=q.get('kind');
-  if(kind==='receipt') return { url:'/receipt.html?id='+encodeURIComponent(q.get('id')), sel:'#card' };
-  if(kind==='waybill') return { url:'/waybill.html?id='+encodeURIComponent(q.get('id')), sel:'#card' };
+  if(kind==='receipt') return { url:'/receipt.html?id='+encodeURIComponent(q.get('id')), sel:'#card', warm:'receipt', id:q.get('id') };
+  if(kind==='waybill') return { url:'/waybill.html?id='+encodeURIComponent(q.get('id')), sel:'#card', warm:'waybill', id:q.get('id') };
   if(kind==='manifest'){ const p=new URLSearchParams(); if(q.get('from')){ p.set('from',q.get('from')); p.set('to',q.get('to')||q.get('from')); } return { url:'/manifest.html'+(p.toString()?'?'+p:''), sel:'#card' }; }
   if(kind==='statement'){ const p=new URLSearchParams(); p.set('person_id',q.get('person_id')); if(q.get('since')) p.set('since','settlement'); else if(q.get('from')) p.set('from',q.get('from')); if(q.get('to')) p.set('to',q.get('to')); return { url:'/statement.html?'+p, sel:'#receipt' }; }
   return null;
 }
-// صفحه را در iframeِ پنهان باز می‌کند، نسخهٔ چاپی را اعمال و المانِ سند را به PNG تبدیل می‌کند
-async function mwRenderOnDevice(page){
-  const fr=document.createElement('iframe');
+// فونت‌ها و کتابخانهٔ تبدیل به تصویر یک‌بار آماده و در حافظه نگه داشته می‌شوند (نه در هر پیش‌نمایش).
+// فقط فونتِ فارسی و آیکون‌های solid جاسازی می‌شوند؛ بقیهٔ فونت‌های آیکون لازم نیستند.
+let _mwAssets=null;
+const MW_V = window.MW_BUILD ? ('?v='+encodeURIComponent(window.MW_BUILD)) : '';   // نسخه → با آپدیت تازه می‌شود
+function mwPrintAssets(){
+  if(_mwAssets) return _mwAssets;
+  const toData=(u)=>fetch(u).then(r=>{ if(!r.ok) throw new Error(u); return r.blob(); })
+    .then(b=>new Promise((ok,bad)=>{ const fr=new FileReader(); fr.onload=()=>ok(fr.result); fr.onerror=bad; fr.readAsDataURL(b); }));
+  _mwAssets=Promise.all([
+    fetch('/assets/vendor/html-to-image.js'+MW_V).then(r=>{ if(!r.ok) throw new Error('lib'); return r.text(); }),
+    toData('/assets/fonts/Vazirmatn.ttf'+MW_V),
+    toData('/assets/vendor/fontawesome/webfonts/fa-solid-900.woff2'+MW_V),
+  ]).then(([lib,vaz,fa])=>({ lib, fontCSS:
+    `@font-face{font-family:'Vazirmatn';src:url(${vaz}) format('truetype');font-weight:100 900;}\n`+
+    `@font-face{font-family:'Font Awesome 7 Free';font-style:normal;font-weight:900;src:url(${fa}) format('woff2');}` }))
+   .catch(e=>{ _mwAssets=null; throw e; });
+  return _mwAssets;
+}
+// آماده‌سازی در پس‌زمینه، کمی بعد از باز شدنِ صفحه — اولین پیش‌نمایش هم سریع باشد
+if(typeof window!=='undefined') window.addEventListener('load',()=>{ const go=()=>mwPrintAssets().catch(()=>{});
+  (window.requestIdleCallback||((f)=>setTimeout(f,1500)))(go); });
+// نسخهٔ چاپ: قوانینِ @media print روی سند اعمال شوند (مثلِ emulateMediaType('print') در سرور) — یک‌بار برای هر سند
+function mwApplyPrintCss(d){
+  if(d.__mwPrintCss) return; d.__mwPrintCss=true;
+  let css='';
+  for(const sh of [...d.styleSheets]){ let rules; try{ rules=sh.cssRules; }catch{ continue; }
+    for(const r of [...rules]) if(r.media && /print/.test(r.media.mediaText||'')) for(const ir of [...r.cssRules]) css+=ir.cssText+'\n'; }
+  const st=d.createElement('style'); st.textContent=css; d.head.appendChild(st);
+}
+function mwFrame(url){ const fr=document.createElement('iframe');
   fr.style.cssText=`position:fixed;left:-10000px;top:0;width:${MW_PRINT_W}px;height:2000px;border:0;pointer-events:none`;
-  fr.src=page.url; document.body.appendChild(fr);
+  fr.setAttribute('aria-hidden','true'); fr.tabIndex=-1;
+  const loaded=new Promise((ok,bad)=>{ fr.onload=ok; setTimeout(()=>bad(new Error('timeout')),20000); });
+  fr.src=url; document.body.appendChild(fr); return { fr, loaded }; }
+// سندِ آماده (المان) → PNG با عرضِ کاغذ
+async function mwCapture(w, d, el){
+  try{ await d.fonts.ready; }catch{}
+  await Promise.all([...d.images].map(im=>im.complete?0:new Promise(r=>{ im.onload=im.onerror=r; })));
+  const A=await mwPrintAssets();
+  if(!w.htmlToImage){ const sc=d.createElement('script'); sc.textContent=A.lib; d.head.appendChild(sc); }   // بدون درخواستِ شبکه
+  await new Promise(r=>w.requestAnimationFrame(()=>w.requestAnimationFrame(r)));
+  // فقط به‌اندازهٔ عرضِ کاغذ (۵۷۶px) رسم می‌شود — ایجنت هم همین عرض را چاپ می‌کند
+  const ratio=Math.max(1, MW_PRINT_W/Math.max(1,el.offsetWidth));
+  return await w.htmlToImage.toPng(el,{ pixelRatio:ratio, backgroundColor:'#ffffff', fontEmbedCSS:A.fontCSS,
+    width:el.offsetWidth, height:el.offsetHeight, style:{ margin:'0', transform:'none' } });
+}
+const mwBadDoc=(el)=> !el || (/خطا|یافت نشد|عدم دسترسی/.test(el.textContent) && el.textContent.length<80);
+// صفحه‌های گرمِ فاکتور و بارنامه: یک‌بار در پس‌زمینه بارگذاری می‌شوند؛ هر پیش‌نمایش فقط دادهٔ تازه را در همان صفحه نشان می‌دهد
+const _mwWarm={};
+function mwWarmPage(kind){
+  const w0=_mwWarm[kind]; if(w0 && w0.fr.isConnected) return w0.ready;
+  const { fr, loaded }=mwFrame(`/${kind}.html?warm=1`);
+  const ready=loaded.then(()=>{ const w=fr.contentWindow, d=fr.contentDocument;
+    if(typeof w.mwShow!=='function') throw new Error('no mwShow'); mwApplyPrintCss(d); return { w, d }; });
+  ready.catch(()=>{ fr.remove(); delete _mwWarm[kind]; });
+  _mwWarm[kind]={ fr, ready, queue:Promise.resolve() }; return ready;
+}
+async function mwRenderWarm(kind, id, sel){
+  const { w, d }=await mwWarmPage(kind); const slot=_mwWarm[kind];
+  const job=slot.queue.then(async()=>{ await w.mwShow(id); const el=d.querySelector(sel);
+    if(mwBadDoc(el)) throw new Error(el?el.textContent.trim():'سند آماده نشد');
+    return mwCapture(w, d, el); });
+  slot.queue=job.catch(()=>{}); return job;
+}
+// صفحه را در iframeِ پنهانِ یک‌بارمصرف باز می‌کند (صورتحساب/مانیفست)، نسخهٔ چاپی را اعمال و به PNG تبدیل می‌کند
+async function mwRenderOnDevice(page){
+  if(page.warm) { try{ return await mwRenderWarm(page.warm, page.id, page.sel); }catch(e){ console.warn('صفحهٔ گرم:', e&&e.message); } }
+  const { fr, loaded }=mwFrame(page.url);
   try{
-    await new Promise((ok,bad)=>{ fr.onload=ok; setTimeout(()=>bad(new Error('timeout')),20000); });
-    const w=fr.contentWindow, d=fr.contentDocument;
-    // صبر تا محتوای سند (دادهٔ API، QR، لوگو) رسم شود
-    const t0=Date.now(); let el;
-    for(;;){ el=d.querySelector(page.sel);
-      const txt=el?el.textContent:''; if(el && txt.length>20 && !/در حال (بارگذاری|آماده)/.test(txt)) break;
-      if(Date.now()-t0>15000) throw new Error('سند آماده نشد'); await new Promise(r=>setTimeout(r,120)); }
-    if(/خطا|یافت نشد|عدم دسترسی/.test(el.textContent) && el.textContent.length<80) throw new Error(el.textContent.trim());
-    // نسخهٔ چاپ: قوانینِ @media print روی صفحه اعمال شوند (مثلِ emulateMediaType('print') در سرور)
-    let css='';
-    for(const sh of [...d.styleSheets]){ let rules; try{ rules=sh.cssRules; }catch{ continue; }
-      for(const r of [...rules]) if(r.media && /print/.test(r.media.mediaText||'')) for(const ir of [...r.cssRules]) css+=ir.cssText+'\n'; }
-    const st=d.createElement('style'); st.textContent=css; d.head.appendChild(st);
-    try{ await d.fonts.ready; }catch{}
-    await Promise.all([...d.images].map(im=>im.complete?0:new Promise(r=>{ im.onload=im.onerror=r; })));
-    await new Promise(r=>setTimeout(r,150));
-    if(!w.htmlToImage){ await new Promise((ok,bad)=>{ const sc=d.createElement('script'); sc.src='/assets/vendor/html-to-image.js'; sc.onload=ok; sc.onerror=()=>bad(new Error('html-to-image')); d.head.appendChild(sc); }); }
-    return await w.htmlToImage.toPng(el,{ pixelRatio:2, backgroundColor:'#ffffff', cacheBust:true, width:el.offsetWidth, height:el.offsetHeight, style:{ margin:'0', transform:'none' } });
+    await loaded; const w=fr.contentWindow, d=fr.contentDocument;
+    const t0=Date.now(); let el;   // صبر تا محتوای سند (دادهٔ API، QR، لوگو) رسم شود
+    for(;;){ el=d.querySelector(page.sel); const txt=el?el.textContent:'';
+      if(el && txt.length>20 && !/در حال (بارگذاری|آماده)/.test(txt)) break;
+      if(Date.now()-t0>15000) throw new Error('سند آماده نشد'); await new Promise(r=>setTimeout(r,80)); }
+    if(mwBadDoc(el)) throw new Error(el.textContent.trim());
+    mwApplyPrintCss(d);
+    return await mwCapture(w, d, el);
   } finally { fr.remove(); }
 }
+// آماده‌سازیِ صفحه‌های گرم در پس‌زمینه روی صفحه‌هایی که چاپ دارند
+if(typeof window!=='undefined') window.addEventListener('load',()=>{
+  if(!/^\/(orders|customers|reports|operations)/.test(location.pathname)) return;
+  (window.requestIdleCallback||((f)=>setTimeout(f,2000)))(()=>{ mwWarmPage('receipt').catch(()=>{}); mwWarmPage('waybill').catch(()=>{}); });
+});
 async function previewThermal(imgUrl, onConfirm){
+  // رندر هم‌زمان با بررسیِ تنظیمات شروع می‌شود
+  const _pg=mwPageFor(imgUrl); let rendering=null;
+  if(window.__printPreview!==false && _pg){ rendering=mwRenderOnDevice(_pg); rendering.catch(()=>{}); }
   if (window.__printPreview===undefined){ try{ const s=await api('/settings'); window.__printPreview = s.print_preview!==false; }catch{ window.__printPreview=true; } }
   if (window.__printPreview===false){ try{ await onConfirm(); }catch(e){ toast(e.message,'err'); } return; }
   let ov=document.getElementById('mwPrev');
@@ -197,7 +258,7 @@ async function previewThermal(imgUrl, onConfirm){
     img.onerror=()=>{ body.innerHTML='<span style="color:#ef4444">خطا در بارگذاری پیش‌نمایش</span>'; btn.disabled=false; btn.style.opacity=1; };
     img.src=src; };
   let png=null; const page=mwPageFor(imgUrl);
-  try{ if(!page) throw new Error('unknown'); png=await mwRenderOnDevice(page); if(alive) show(png); }
+  try{ if(!page) throw new Error('unknown'); png=await (rendering||mwRenderOnDevice(page)); if(alive) show(png); }
   catch(e){ console.warn('رندر روی دستگاه نشد؛ پیش‌نمایشِ سرور:', e&&e.message); png=null; if(alive) show(imgUrl); }
   btn.onclick=async()=>{ btn.disabled=true;
     window.__mwPrintImage=png;   // api() آن را به درخواستِ /print/... می‌چسباند
@@ -223,3 +284,44 @@ function mwSetupModals(){
   mwSyncModalState();
 }
 if(document.readyState==='loading') document.addEventListener('DOMContentLoaded', mwSetupModals); else mwSetupModals();
+
+/* ---------- برنامهٔ نصب‌شدنی (PWA) ----------
+   سرویس‌ورکر کتابخانه‌ها و فونت‌ها را روی دستگاه نگه می‌دارد (هر بار دانلود نمی‌شوند).
+   روی گوشی، تا وقتی برنامه نصب نشده، نوارِ «نصب برنامه» نشان داده می‌شود (داخلِ مینی‌اپِ بله نه). */
+if ('serviceWorker' in navigator) {
+  window.addEventListener('load', () => {
+    navigator.serviceWorker.register('/sw.js').then(() => navigator.serviceWorker.ready).then((reg) => {
+      // فایل‌هایی که همین صفحه قبل از فعال شدنِ سرویس‌ورکر گرفته، همین حالا ذخیره شوند (بازدیدِ بعدی بدون دانلود)
+      const urls = performance.getEntriesByType('resource').map((r) => r.name)
+        .filter((u) => { try { const x = new URL(u); return x.origin === location.origin && x.pathname.startsWith('/assets/'); } catch { return false; } });
+      if (reg.active && urls.length) reg.active.postMessage({ type: 'cache', urls });
+    }).catch(() => {});
+  });
+}
+let _mwInstallEvt = null;
+window.addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); _mwInstallEvt = e; mwInstallBanner(); });
+window.addEventListener('appinstalled', () => { _mwInstallEvt = null; const b = document.getElementById('mwInstall'); if (b) b.remove(); });
+function mwIsInstalled(){ return (window.matchMedia && matchMedia('(display-mode: standalone)').matches) || window.navigator.standalone === true; }
+function mwInBale(){ try { if (localStorage.getItem('mw_in_bale') === '1') return true; } catch {} return window.top !== window || /bale/i.test(navigator.userAgent); }
+function mwInstallBanner(){
+  if (mwIsInstalled() || mwInBale() || document.getElementById('mwInstall')) return;
+  if (!/Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent)) return;          // فقط گوشی/تبلت
+  if (/^\/(r\/|receipt|waybill|statement|manifest)/.test(location.pathname)) return;    // نه روی صفحهٔ سند
+  try { if (sessionStorage.getItem('mw_install_later') === '1') return; } catch {}
+  const ios = /iPhone|iPad|iPod/i.test(navigator.userAgent);
+  const bar = document.createElement('div'); bar.id = 'mwInstall';
+  bar.style.cssText = 'position:fixed;left:12px;right:12px;top:80px;z-index:45;background:#1b4332;color:#fff;border-radius:16px;padding:12px 14px;display:flex;align-items:center;gap:10px;box-shadow:0 12px 30px -10px rgba(0,0,0,.5);direction:rtl';
+  bar.innerHTML = `<img src="/assets/icons/icon-192.png" style="width:40px;height:40px;border-radius:10px">
+    <div style="flex:1;min-width:0"><div style="font-weight:800;font-size:14px">برنامه را نصب کنید</div>
+    <div style="font-size:11px;opacity:.8">سریع‌تر باز می‌شود و پیش‌نمایش فاکتور سریع‌تر است</div></div>
+    <button id="mwInstallGo" style="background:#fff;color:#1b4332;font-weight:800;border-radius:10px;padding:8px 14px;font-size:13px">نصب</button>
+    <button id="mwInstallLater" style="color:#fff;opacity:.7;font-size:20px;padding:0 4px" aria-label="بعداً">&times;</button>`;
+  document.body.appendChild(bar);
+  document.getElementById('mwInstallLater').onclick = () => { try { sessionStorage.setItem('mw_install_later', '1'); } catch {} bar.remove(); };
+  document.getElementById('mwInstallGo').onclick = async () => {
+    if (_mwInstallEvt) { _mwInstallEvt.prompt(); try { await _mwInstallEvt.userChoice; } catch {} _mwInstallEvt = null; return; }
+    alert(ios ? 'برای نصب: در Safari دکمهٔ «اشتراک‌گذاری» (مربع با فلش رو به بالا) را بزنید و «Add to Home Screen / افزودن به صفحهٔ اصلی» را انتخاب کنید.'
+              : 'برای نصب: منوی مرورگر (⋮ بالای صفحه) را باز کنید و «نصب برنامه» یا «افزودن به صفحهٔ اصلی» را بزنید.');
+  };
+}
+window.addEventListener('load', () => setTimeout(mwInstallBanner, 1200));

@@ -62,7 +62,11 @@ function sendHtml(res, file) {
     const cur = await getCurrency().catch(() => 'rial');
     const out = html
       .replace(/((?:src|href)="\/assets\/[^"?]+)"/g, `$1?v=${BUILD}"`)
-      .replace(/<head>/i, `<head><script>window.MW_CUR=${JSON.stringify(cur)};</script>`);
+      .replace(/<head>/i, `<head><script>window.MW_CUR=${JSON.stringify(cur)};window.MW_BUILD=${JSON.stringify(BUILD)};</script>`
+        // برنامهٔ نصب‌شدنی (PWA): آیکون، رنگ و فایلِ معرفیِ برنامه
+        + '<link rel="manifest" href="/app.webmanifest"><meta name="theme-color" content="#1b4332">'
+        + '<link rel="apple-touch-icon" href="/assets/icons/apple-touch-icon.png"><meta name="mobile-web-app-capable" content="yes">'
+        + '<meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="لبنیات کلاچی">');
     res.setHeader('Cache-Control', 'no-store');
     res.type('html').send(out);
   });

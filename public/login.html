@@ -53,6 +53,7 @@
   // اگر از قبل وارد است → مستقیم برو؛ داخل بله → لاگین خودکار
   (async function(){
     const wa = window.Bale && window.Bale.WebApp; if(wa){ try{ wa.ready(); wa.expand(); }catch{} }
+    try{ if(wa && wa.initData) localStorage.setItem('mw_in_bale','1'); }catch{}   // داخلِ بله: نوارِ «نصب برنامه» نشان داده نشود
     if (wa && wa.initData){ try{ const d=await api('/auth/bale',{method:'POST',body:{initData:wa.initData}}); go(d.user); return; }catch(e){ document.getElementById('err').textContent = e.message==='unauthorized'?'':e.message; } }
     const u = await currentUser(); if(u) go(u);
   })();
