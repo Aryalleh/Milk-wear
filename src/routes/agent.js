@@ -43,6 +43,7 @@ router.post('/poll', wrap(async (req, res) => {
     // چاپِ سبکِ فاکتور/بارنامه: به‌جای رسم توسطِ ایجنت (چیدمانِ قدیمیِ برعکس)، سرور همان صفحهٔ زیبای
     // فاکتور/بارنامه را به تصویر تبدیل می‌کند و ایجنت فقط تصویر را چاپ می‌کند (بدون تغییرِ کدِ ایجنت).
     // اگر کرومِ سرور در دسترس نبود، همان رسمِ سبکِ ایجنت به‌عنوانِ پشتیبان می‌ماند.
+    if (job.client_png) light = false;   // تصویرِ آماده از دستگاهِ کاربر → ایجنت همان را دانلود/چاپ می‌کند
     if (light && isDoc && await browserReady()) light = false;
     // بدهیِ گذشته و پرداختی به‌صورتِ ردیف به اقلام اضافه و «جمع کل» = مبلغِ قابل‌پرداختِ کل
     if (light && isDoc && job.ref_id) {
@@ -58,8 +59,13 @@ router.post('/poll', wrap(async (req, res) => {
 
 // تصویر آمادهٔ چاپِ سند — عیناً همان صفحهٔ HTML (فاکتور/بارنامه/صورتحساب) رندر می‌شود
 router.get('/jobs/:id/image', wrap(async (req, res) => {
-  const [[job]] = await pool.query('SELECT kind, ref_id, payload FROM print_jobs WHERE id = ?', [req.params.id]);
+  const [[job]] = await pool.query('SELECT kind, ref_id, payload, client_png FROM print_jobs WHERE id = ?', [req.params.id]);
   if (!job) throw new AppError(404, 'کار چاپ یافت نشد');
+  if (job.client_png && job.client_png.length) {   // ساخته‌شده در مرورگرِ کاربر — بدون کروم
+    res.setHeader('Content-Type', 'image/png');
+    res.setHeader('Cache-Control', 'no-store');
+    return res.send(job.client_png);
+  }
   const payload = typeof job.payload === 'string' ? JSON.parse(job.payload) : (job.payload || {});
   let png;
   if (job.kind === 'receipt' || job.kind === 'waybill') {
@@ -87,7 +93,8 @@ router.get('/jobs/:id/image', wrap(async (req, res) => {
 
 // اعلام موفقیتِ چاپ
 router.post('/jobs/:id/done', wrap(async (req, res) => {
-  await pool.query("UPDATE print_jobs SET status='done', printed_at=NOW(), error=NULL WHERE id=?", [req.params.id]);
+  // تصویرِ چاپیِ مرورگر بعد از چاپ لازم نیست (دیتابیس و بک‌آپ سبک می‌ماند)
+  await pool.query("UPDATE print_jobs SET status='done', printed_at=NOW(), error=NULL, client_png=NULL WHERE id=?", [req.params.id]);
   res.json({ ok: true });
 }));
 

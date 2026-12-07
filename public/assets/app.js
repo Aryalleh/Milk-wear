@@ -35,6 +35,9 @@ const ROLE_FA = { admin:'مدیر اصلی', accountant:'حسابداری', stat
   distribution:'مدیر پخش', driver:'راننده', farmer:'دامدار', customer:'مشتری' };
 
 async function api(path, opts={}) {
+  // تصویرِ چاپیِ ساخته‌شده روی همین دستگاه (پیش‌نمایش) همراهِ درخواستِ چاپ فرستاده می‌شود
+  if (window.__mwPrintImage && (opts.method||'').toUpperCase()==='POST' && /^\/print\//.test(path)) {
+    opts = { ...opts, body: { ...(opts.body||{}), image: window.__mwPrintImage } }; window.__mwPrintImage = null; }
   const r = await fetch('/api'+path, { ...opts, credentials:'same-origin',
     headers:{ 'Content-Type':'application/json' }, body: opts.body ? JSON.stringify(opts.body) : undefined });
   if (r.status===401 && !['/auth/login','/auth/me','/auth/bale'].includes(path)) { location.href='/login'; throw new Error('unauthorized'); }
@@ -133,28 +136,73 @@ function renderLauncher(el){ const items=accessiblePages().filter(n=>n.key!=='da
     </a>`).join('')}</div>`;
 }
 
-/* پیش‌نمایش چاپ حرارتی: تصویرِ دقیقِ خروجی را نشان می‌دهد، سپس دکمهٔ چاپ.
-   اگر تنظیمِ «پیش‌نمایش» خاموش باشد، مستقیم چاپ می‌کند. */
+/* پیش‌نمایش چاپ حرارتی — روی دستگاهِ کاربر (نه سرور):
+   صفحهٔ واقعیِ فاکتور/بارنامه/صورتحساب در یک iframeِ پنهان با عرضِ کاغذ (۵۷۶px) و قوانینِ @media print باز می‌شود،
+   همین‌جا به PNG تبدیل می‌شود، همان تصویر پیش‌نمایش داده و هنگامِ «چاپ» همراهِ درخواست فرستاده می‌شود.
+   سرور برای این کار کروم اجرا نمی‌کند. اگر رندرِ دستگاه شکست بخورد، پیش‌نمایشِ قدیمیِ سرور جایگزین می‌شود.
+   اگر تنظیمِ «پیش‌نمایش» خاموش باشد، مستقیم چاپ می‌کند (مثل قبل). */
+const MW_PRINT_W = 576;
+function mwPageFor(previewUrl){
+  const q=new URLSearchParams((previewUrl.split('?')[1])||''), kind=q.get('kind');
+  if(kind==='receipt') return { url:'/receipt.html?id='+encodeURIComponent(q.get('id')), sel:'#card' };
+  if(kind==='waybill') return { url:'/waybill.html?id='+encodeURIComponent(q.get('id')), sel:'#card' };
+  if(kind==='manifest'){ const p=new URLSearchParams(); if(q.get('from')){ p.set('from',q.get('from')); p.set('to',q.get('to')||q.get('from')); } return { url:'/manifest.html'+(p.toString()?'?'+p:''), sel:'#card' }; }
+  if(kind==='statement'){ const p=new URLSearchParams(); p.set('person_id',q.get('person_id')); if(q.get('since')) p.set('since','settlement'); else if(q.get('from')) p.set('from',q.get('from')); if(q.get('to')) p.set('to',q.get('to')); return { url:'/statement.html?'+p, sel:'#receipt' }; }
+  return null;
+}
+// صفحه را در iframeِ پنهان باز می‌کند، نسخهٔ چاپی را اعمال و المانِ سند را به PNG تبدیل می‌کند
+async function mwRenderOnDevice(page){
+  const fr=document.createElement('iframe');
+  fr.style.cssText=`position:fixed;left:-10000px;top:0;width:${MW_PRINT_W}px;height:2000px;border:0;pointer-events:none`;
+  fr.src=page.url; document.body.appendChild(fr);
+  try{
+    await new Promise((ok,bad)=>{ fr.onload=ok; setTimeout(()=>bad(new Error('timeout')),20000); });
+    const w=fr.contentWindow, d=fr.contentDocument;
+    // صبر تا محتوای سند (دادهٔ API، QR، لوگو) رسم شود
+    const t0=Date.now(); let el;
+    for(;;){ el=d.querySelector(page.sel);
+      const txt=el?el.textContent:''; if(el && txt.length>20 && !/در حال (بارگذاری|آماده)/.test(txt)) break;
+      if(Date.now()-t0>15000) throw new Error('سند آماده نشد'); await new Promise(r=>setTimeout(r,120)); }
+    if(/خطا|یافت نشد|عدم دسترسی/.test(el.textContent) && el.textContent.length<80) throw new Error(el.textContent.trim());
+    // نسخهٔ چاپ: قوانینِ @media print روی صفحه اعمال شوند (مثلِ emulateMediaType('print') در سرور)
+    let css='';
+    for(const sh of [...d.styleSheets]){ let rules; try{ rules=sh.cssRules; }catch{ continue; }
+      for(const r of [...rules]) if(r.media && /print/.test(r.media.mediaText||'')) for(const ir of [...r.cssRules]) css+=ir.cssText+'\n'; }
+    const st=d.createElement('style'); st.textContent=css; d.head.appendChild(st);
+    try{ await d.fonts.ready; }catch{}
+    await Promise.all([...d.images].map(im=>im.complete?0:new Promise(r=>{ im.onload=im.onerror=r; })));
+    await new Promise(r=>setTimeout(r,150));
+    if(!w.htmlToImage){ await new Promise((ok,bad)=>{ const sc=d.createElement('script'); sc.src='/assets/vendor/html-to-image.js'; sc.onload=ok; sc.onerror=()=>bad(new Error('html-to-image')); d.head.appendChild(sc); }); }
+    return await w.htmlToImage.toPng(el,{ pixelRatio:2, backgroundColor:'#ffffff', cacheBust:true, width:el.offsetWidth, height:el.offsetHeight, style:{ margin:'0', transform:'none' } });
+  } finally { fr.remove(); }
+}
 async function previewThermal(imgUrl, onConfirm){
   if (window.__printPreview===undefined){ try{ const s=await api('/settings'); window.__printPreview = s.print_preview!==false; }catch{ window.__printPreview=true; } }
   if (window.__printPreview===false){ try{ await onConfirm(); }catch(e){ toast(e.message,'err'); } return; }
   let ov=document.getElementById('mwPrev');
-  if(!ov){ ov=document.createElement('div'); ov.id='mwPrev'; ov.style.cssText='position:fixed;inset:0;z-index:10000;background:rgba(0,0,0,.55);display:flex;align-items:center;justify-content:center;padding:16px'; document.body.appendChild(ov); }
+  if(!ov){ ov=document.createElement('div'); ov.id='mwPrev'; ov.style.cssText='position:fixed;inset:0;top:0;left:0;right:0;bottom:0;z-index:10000;background:rgba(0,0,0,.55);display:flex;align-items:center;justify-content:center;padding:16px'; document.body.appendChild(ov); }
   ov.innerHTML=`<div style="background:#fff;border-radius:18px;max-width:360px;width:100%;max-height:92vh;display:flex;flex-direction:column;overflow:hidden">
     <div style="padding:12px 16px;font-weight:800;display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid #eee">پیش‌نمایش چاپ<span id="mwPrevX" style="cursor:pointer;color:#888;font-size:22px">&times;</span></div>
     <div style="flex:1;overflow:auto;background:#f1f5f9;padding:12px;text-align:center"><div id="mwPrevBody" style="color:#94a3b8;padding:40px">در حال آماده‌سازی پیش‌نمایش…</div></div>
     <div style="padding:12px;display:flex;gap:8px;border-top:1px solid #eee">
       <button id="mwPrevCancel" style="flex:1;background:#f1f5f9;border-radius:12px;padding:12px;font-weight:800">بستن</button>
-      <button id="mwPrevPrint" style="flex:2;background:#0f172a;color:#fff;border-radius:12px;padding:12px;font-weight:800"><i class="fa-solid fa-print"></i> چاپ حرارتی</button>
+      <button id="mwPrevPrint" disabled style="flex:2;background:#0f172a;color:#fff;border-radius:12px;padding:12px;font-weight:800;opacity:.5"><i class="fa-solid fa-print"></i> چاپ حرارتی</button>
     </div></div>`;
   ov.style.display='flex';
-  const close=()=>{ ov.style.display='none'; };
+  let alive=true; const close=()=>{ alive=false; ov.style.display='none'; };
   document.getElementById('mwPrevX').onclick=close; document.getElementById('mwPrevCancel').onclick=close;
-  const img=new Image(); img.style.cssText='max-width:100%;background:#fff;box-shadow:0 4px 12px rgba(0,0,0,.15)';
-  img.onload=()=>{ const bd=document.getElementById('mwPrevBody'); bd.innerHTML=''; bd.appendChild(img); };
-  img.onerror=()=>{ document.getElementById('mwPrevBody').innerHTML='<span style="color:#ef4444">خطا در بارگذاری پیش‌نمایش</span>'; };
-  img.src=imgUrl;
-  document.getElementById('mwPrevPrint').onclick=async()=>{ const btn=document.getElementById('mwPrevPrint'); btn.disabled=true; try{ await onConfirm(); close(); }catch(e){ toast(e.message,'err'); btn.disabled=false; } };
+  const btn=document.getElementById('mwPrevPrint'), body=document.getElementById('mwPrevBody');
+  const show=(src)=>{ const img=new Image(); img.style.cssText='max-width:100%;background:#fff;box-shadow:0 4px 12px rgba(0,0,0,.15)';
+    img.onload=()=>{ if(!alive) return; body.innerHTML=''; body.appendChild(img); btn.disabled=false; btn.style.opacity=1; };
+    img.onerror=()=>{ body.innerHTML='<span style="color:#ef4444">خطا در بارگذاری پیش‌نمایش</span>'; btn.disabled=false; btn.style.opacity=1; };
+    img.src=src; };
+  let png=null; const page=mwPageFor(imgUrl);
+  try{ if(!page) throw new Error('unknown'); png=await mwRenderOnDevice(page); if(alive) show(png); }
+  catch(e){ console.warn('رندر روی دستگاه نشد؛ پیش‌نمایشِ سرور:', e&&e.message); png=null; if(alive) show(imgUrl); }
+  btn.onclick=async()=>{ btn.disabled=true;
+    window.__mwPrintImage=png;   // api() آن را به درخواستِ /print/... می‌چسباند
+    try{ await onConfirm(); close(); }catch(e){ toast(e.message,'err'); btn.disabled=false; }
+    finally{ window.__mwPrintImage=null; } };
 }
 
 /* ---------- آپدیت لایو ---------- */

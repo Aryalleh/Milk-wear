@@ -6,7 +6,7 @@ import { Router } from 'express';
 import { pool } from '../db.js';
 import { requireRole } from '../auth.js';
 import { AppError, wrap } from '../util.js';
-import {
+import { attachClientImage,
   enqueueWaybill, enqueueReceipt, enqueueStatement, enqueueManifest, enqueuePrint, runBatchNow, getAgentToken, getSettings,
   manifestRange,
 } from '../print.js';
@@ -40,6 +40,7 @@ router.get('/summary', wrap(async (req, res) => {
 router.post('/waybill/:orderId', wrap(async (req, res) => {
   const id = await enqueueWaybill(req.params.orderId, Number(req.body?.copies || 1));
   if (!id) throw new AppError(404, 'سفارش یافت نشد');
+  await attachClientImage(id, req.body?.image).catch(() => false);
   res.status(201).json({ ok: true, job_id: id });
 }));
 
@@ -60,6 +61,7 @@ router.post('/waybills', wrap(async (req, res) => {
 router.post('/receipt/:receiptId', wrap(async (req, res) => {
   const id = await enqueueReceipt(req.params.receiptId, Number(req.body?.copies || 1));
   if (!id) throw new AppError(404, 'فاکتور یافت نشد');
+  await attachClientImage(id, req.body?.image).catch(() => false);
   res.status(201).json({ ok: true, job_id: id });
 }));
 
@@ -72,12 +74,14 @@ router.post('/statement', wrap(async (req, res) => {
   if (since) p.set('since', 'settlement'); else if (from) p.set('from', from);
   if (to) p.set('to', to);
   const id = await enqueueStatement(p.toString());
+  await attachClientImage(id, req.body?.image).catch(() => false);
   res.status(201).json({ ok: true, job_id: id });
 }));
 
 // چاپ مانیفست بارگیری (به صف ایجنت) — body: {from, to} برای یک روز/بازه؛ خالی = همهٔ تحویل‌نشده‌ها
 router.post('/manifest', wrap(async (req, res) => {
   const id = await enqueueManifest(1, manifestRange(req.body || {}));
+  await attachClientImage(id, req.body?.image).catch(() => false);
   res.status(201).json({ ok: true, job_id: id });
 }));
 

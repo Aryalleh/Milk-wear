@@ -148,6 +148,20 @@ export async function buildReceiptPayload(receiptId) {
   };
 }
 
+// ---------- تصویرِ چاپیِ ساخته‌شده در مرورگرِ کاربر ----------
+// پیش‌نمایش و تبدیل به تصویر روی گوشی/لپ‌تاپ انجام می‌شود؛ سرور فقط PNG را کنارِ کارِ چاپ نگه می‌دارد
+// و ایجنت همان را دانلود و چاپ می‌کند (بدون کرومِ سرور، بدون تغییرِ ایجنت).
+export async function attachClientImage(jobId, dataUrl) {
+  if (!jobId || typeof dataUrl !== 'string') return false;
+  const m = /^data:image\/png;base64,([A-Za-z0-9+/=]+)$/.exec(dataUrl);
+  if (!m) return false;
+  const buf = Buffer.from(m[1], 'base64');
+  // امضای PNG + حدِ اندازه (۵ مگابایت)
+  if (buf.length < 100 || buf.length > 5 * 1024 * 1024 || buf.readUInt32BE(0) !== 0x89504e47) return false;
+  await pool.query('UPDATE print_jobs SET client_png=? WHERE id=?', [buf, jobId]);
+  return true;
+}
+
 // ---------- صف چاپ ----------
 export async function enqueuePrint({ kind, refType = 'none', refId = null, branchId = null, copies = 1, payload }) {
   const [r] = await pool.query(
