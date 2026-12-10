@@ -46,6 +46,7 @@
           <button onclick="addCredit()" class="fin-only bg-white border border-gray-200 text-gray-700 px-3 py-3 rounded-lg font-bold text-sm"><i class="fa-solid fa-gift text-pink-500 ml-1"></i> اعتبار/هدیه</button>
           <button onclick="printStatement()" class="bg-white border border-gray-200 text-gray-700 px-3 py-3 rounded-lg font-bold text-sm"><i class="fa-solid fa-file-lines ml-1"></i> صورتحساب</button>
           <button onclick="thermalStatement()" class="bg-white border border-gray-200 text-gray-700 px-3 py-3 rounded-lg font-bold text-sm"><i class="fa-solid fa-print ml-1"></i> چاپ حرارتی</button>
+          <button onclick="deletePerson('مشتری')" class="admin-only hidden bg-white border border-red-200 text-red-600 px-3 py-3 rounded-lg font-bold text-sm"><i class="fa-solid fa-user-xmark ml-1"></i> حذف مشتری</button>
         </div>
       </div>
 
@@ -198,9 +199,16 @@ async function saveBuy(){ const err=document.getElementById('buyErr'); err.textC
 
 (async function(){ const u=await guard(['staff']); if(!u) return; mountChrome('customers','مشتری‌ها');
   myBranch=u.branch_id||null; isFin=(u.role==='admin'||u.role==='accountant');
+  document.querySelectorAll('.admin-only').forEach(x=>x.classList.toggle('hidden', u.role!=='admin'));
   document.querySelectorAll('.fin-only').forEach(x=>x.classList.toggle('hidden', !isFin));
   setFilter('all');
 })();
+
+// حذفِ شخص (فقط مدیر) — حذفِ نرم؛ حساب باید تسویه باشد. از «تنظیمات ← بازگردانی» برمی‌گردد.
+async function deletePerson(kindFa){ if(!currentPerson) return; const name=document.getElementById('pName').textContent;
+  if(!confirm(`${kindFa} «${name}» حذف شود؟\n\nاز همهٔ لیست‌ها، ورودِ پنل و بله حذف می‌شود؛ فاکتورها و سوابقش در گزارش‌ها می‌مانند.\nاز «تنظیمات ← بازگردانی» قابل برگشت است.`)) return;
+  try{ await api('/persons/'+currentPerson,{method:'DELETE',body:{reason:'حذف دستی'}}); toast(`${kindFa} «${name}» حذف شد`); closeSheet(); }
+  catch(e){ alert(e.message); } }
 </script>
 </body>
 </html>

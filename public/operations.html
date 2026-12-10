@@ -44,6 +44,7 @@
           <button onclick="doOnBehalf()" class="fin-only bg-white border border-gray-200 text-gray-700 px-3 py-2.5 rounded-lg font-bold text-sm">ثبت خرید/دریافت کالا از دامدار</button>
           <button onclick="addCredit()" class="fin-only bg-white border border-gray-200 text-gray-700 px-3 py-2.5 rounded-lg font-bold text-sm"><i class="fa-solid fa-gift text-pink-500 ml-1"></i> افزودن اعتبار/هدیه</button>
           <button onclick="doSettle()" class="fin-only bg-red-50 border border-red-200 text-red-700 px-3 py-2.5 rounded-lg font-bold text-sm">تسویهٔ کامل</button>
+          <button onclick="deletePerson('دامدار')" class="admin-only hidden bg-white border border-red-200 text-red-600 px-3 py-2.5 rounded-lg font-bold text-sm"><i class="fa-solid fa-user-xmark ml-1"></i> حذف دامدار</button>
         </div>
       </div>
 
@@ -284,10 +285,17 @@ async function loadStationReport(){ const d=await api('/milk/report');
   document.getElementById('repBody').innerHTML = d.farmers.map(f=>`<tr class="cursor-pointer hover:bg-gray-50" onclick="selectPerson(${f.id})"><td class="p-3 font-bold">${f.fullname}</td><td class="p-3">${fmt(f.count)}</td><td class="p-3">${fmt(f.kg)}</td><td class="p-3">${money(f.avg_price)}</td><td class="p-3">${f.avg_fat!=null?fmt(f.avg_fat)+'٪':'—'}</td><td class="p-3 text-green-600 font-bold">${money(f.value)}</td></tr>`).join('')||'<tr><td colspan="6" class="p-4 text-center text-gray-400">این ماه شیری ثبت نشده</td></tr>'; }
 (async function(){ const u=await guard(['staff']); if(!u) return; mountChrome('operations','تحویل شیر');
   myBranch=u.branch_id||null; isFin=(u.role==='admin'||u.role==='accountant');
+  document.querySelectorAll('.admin-only').forEach(x=>x.classList.toggle('hidden', u.role!=='admin'));
   document.querySelectorAll('.fin-only').forEach(x=>x.classList.toggle('hidden', !isFin));
   loadPersons(); loadStationReport();
   try{ [products,branches]=await Promise.all([api('/products'),api('/branches')]); }catch(e){ toast('خطا در دریافت کالاها/سایت‌ها: '+e.message,'err'); }
 })();
+
+// حذفِ شخص (فقط مدیر) — حذفِ نرم؛ حساب باید تسویه باشد. از «تنظیمات ← بازگردانی» برمی‌گردد.
+async function deletePerson(kindFa){ if(!currentPerson) return; const name=document.getElementById('pName').textContent;
+  if(!confirm(`${kindFa} «${name}» حذف شود؟\n\nاز همهٔ لیست‌ها، ورودِ پنل و بله حذف می‌شود؛ فاکتورها و سوابقش در گزارش‌ها می‌مانند.\nاز «تنظیمات ← بازگردانی» قابل برگشت است.`)) return;
+  try{ await api('/persons/'+currentPerson,{method:'DELETE',body:{reason:'حذف دستی'}}); toast(`${kindFa} «${name}» حذف شد`); closeSheet(); }
+  catch(e){ alert(e.message); } }
 </script>
 </body>
 </html>

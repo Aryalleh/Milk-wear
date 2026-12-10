@@ -164,10 +164,15 @@ export async function receiptAccount(rc) {
   const [[cur]] = await pool.query('SELECT current_balance FROM account_balances WHERE person_id=?', [rc.person_id]);
   const current = Number(cur?.current_balance || 0);
   if (!conds.length) return { previous: null, effect: 0, paid: 0, after: null, current };
-  // جایگاهِ فاکتور در دفتر: اولین تراکنشِ منابعش (حتی اگر بعداً ویرایش/باطل شده باشد)
-  const [[anc]] = await pool.query(`SELECT MIN(id) id FROM transactions WHERE person_id=? AND (${conds.join(' OR ')})`, [rc.person_id, ...params]);
+  // جایگاهِ فاکتور در دفتر بر اساسِ «تاریخِ روز» (سپس ترتیبِ ثبت): اولین تراکنشِ منابعش، حتی اگر بعداً ویرایش/باطل شده باشد.
+  // سفارشی که امروز برای دیروز ثبت شود، بعد از دیروز و قبل از امروز حساب می‌شود.
+  const [[anc]] = await pool.query(
+    `SELECT id, tx_date FROM transactions WHERE person_id=? AND (${conds.join(' OR ')}) ORDER BY id LIMIT 1`, [rc.person_id, ...params]);
   if (!anc?.id) return { previous: null, effect: 0, paid: 0, after: null, current };
-  const [[bf]] = await pool.query(`SELECT ${signed} b FROM transactions WHERE person_id=? AND status='active' AND id < ?`, [rc.person_id, anc.id]);
+  const before = '(tx_date < ? OR (tx_date = ? AND id < ?))';
+  const after = '(tx_date > ? OR (tx_date = ? AND id > ?))';
+  const at = [anc.tx_date, anc.tx_date, anc.id];
+  const [[bf]] = await pool.query(`SELECT ${signed} b FROM transactions WHERE person_id=? AND status='active' AND ${before}`, [rc.person_id, ...at]);
   const [[ef]] = await pool.query(`SELECT ${signed} e FROM transactions WHERE person_id=? AND status='active' AND (${conds.join(' OR ')})`, [rc.person_id, ...params]);
   let paid = 0;
   if (rc.order_id && !rc.payment_id) {
@@ -188,18 +193,21 @@ export async function receiptAccount(rc) {
   //  - اول بدهیِ قبلی را صاف می‌کند، باقی‌مانده «پرداختی» همین فاکتور حساب می‌شود
   const own = `(${conds.join(' OR ')})`;
   const [[nx]] = await pool.query(
-    `SELECT MIN(id) id FROM transactions
-      WHERE person_id=? AND id > ? AND tx_type IN ('PRODUCT_SALE','FEED_SALE','MILK_DELIVERY') AND NOT ${own}`,
-    [rc.person_id, anc.id, ...params]);
+    `SELECT id, tx_date FROM transactions
+      WHERE person_id=? AND ${after} AND tx_type IN ('PRODUCT_SALE','FEED_SALE','MILK_DELIVERY') AND NOT ${own}
+      ORDER BY tx_date, id LIMIT 1`,
+    [rc.person_id, ...at, ...params]);
   const [[lc]] = await pool.query(
     `SELECT COALESCE(SUM(t.amount),0) c
        FROM transactions t LEFT JOIN payments p ON t.source_type='payment' AND p.id=t.source_id
-      WHERE t.person_id=? AND t.status='active' AND t.direction='credit' AND t.id > ? AND t.id < ?
+      WHERE t.person_id=? AND t.status='active' AND t.direction='credit'
+        AND (t.tx_date > ? OR (t.tx_date = ? AND t.id > ?))
+        AND (? IS NULL OR t.tx_date < ? OR (t.tx_date = ? AND t.id < ?))
         AND t.source_type IN ('payment','manual') AND t.tx_type <> 'VOID'
         AND NOT (t.source_type='payment' AND (COALESCE(p.note,'') LIKE 'دریافت هنگام%' OR COALESCE(p.note,'')='فروش فروشگاهی'
                  OR p.id IN (SELECT payment_id FROM receipts WHERE payment_id IS NOT NULL)))
         AND NOT ${own.replace(/source_/g, 't.source_')}`,
-    [rc.person_id, anc.id, nx?.id || Number.MAX_SAFE_INTEGER, ...params]);
+    [rc.person_id, ...at, nx?.id ?? null, nx?.tx_date ?? null, nx?.tx_date ?? null, nx?.id ?? null, ...params]);
   const later = Number(lc.c || 0);
   if (later > 0) {
     const oldDebt = Math.max(-previous, 0);

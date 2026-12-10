@@ -6,6 +6,7 @@ import bcrypt from 'bcryptjs';
 import { pool, withTx } from '../db.js';
 import { recomputeBalance } from '../ledger.js';
 import { AppError, wrap, toJalaliDate } from '../util.js';
+import { getCurrency, fmtMoney, curLabel } from '../currency.js';
 
 const router = Router();
 
@@ -138,6 +139,67 @@ router.get('/:id/ledger', wrap(async (req, res) => {
       credit: r.direction === 'credit' ? Number(r.amount) : 0,
       balance: Number(r.running_balance),
     })));
+}));
+
+// ---------- حذف / بازگردانیِ دامدار یا مشتری (فقط مدیر) ----------
+// حذفِ نرم: سوابق (فاکتور، شیر، پرداخت) در گزارش‌ها می‌مانند؛ شخص از همهٔ لیست‌ها، ورودِ پنل و بله خارج می‌شود.
+// شرط: حسابِ او تسویه باشد و سفارشِ بازی نداشته باشد.
+router.delete('/:id', wrap(async (req, res) => {
+  if (req.user.role !== 'admin') throw new AppError(403, 'فقط مدیر می‌تواند شخص را حذف کند');
+  const id = Number(req.params.id);
+  const out = await withTx(async (conn) => {
+    const [[p]] = await conn.query('SELECT * FROM persons WHERE id=? AND deleted_at IS NULL FOR UPDATE', [id]);
+    if (!p) throw new AppError(404, 'شخص یافت نشد');
+    const bal = await recomputeBalance(conn, id);
+    if (Math.round(bal) !== 0) {
+      const cur = await getCurrency().catch(() => 'rial');
+      throw new AppError(409, `حسابِ «${p.fullname}» تسویه نیست (${fmtMoney(Math.abs(bal), cur)} ${curLabel(cur)} ${bal < 0 ? 'بدهکار' : 'بستانکار'}). اول حساب را تسویه کنید.`);
+    }
+    const [[o]] = await conn.query(
+      "SELECT COUNT(*) c FROM orders WHERE person_id=? AND deleted_at IS NULL AND status IN ('draft','queued','confirmed')", [id]);
+    if (o.c > 0) throw new AppError(409, `«${p.fullname}» ${Number(o.c).toLocaleString('fa-IR')} سفارشِ تحویل‌نشده دارد؛ اول آن‌ها را تحویل یا لغو کنید.`);
+    // نام‌کاربری و شناسهٔ بله آزاد شوند (یکتا هستند) — مقدارِ قبلی در لاگ می‌ماند
+    await conn.query(
+      `UPDATE persons SET deleted_at=NOW(), is_active=0, bale_user_id=NULL,
+              username = IF(username IS NULL, NULL, CONCAT('del', id, '_', LEFT(username, 40)))
+        WHERE id=?`, [id]);
+    await conn.query(
+      `INSERT INTO audit_logs (entity_type, entity_id, action, old_json, user_id, reason) VALUES ('persons', ?, 'delete', ?, ?, ?)`,
+      [id, JSON.stringify({ fullname: p.fullname, person_code: p.person_code, username: p.username, bale_user_id: p.bale_user_id }),
+       req.user.uid || null, req.body?.reason || 'حذف دستی']);
+    return { ok: true, fullname: p.fullname };
+  });
+  res.json(out);
+}));
+
+// فهرستِ اشخاصِ حذف‌شده (برای بازگردانی)
+router.get('/deleted/list', wrap(async (req, res) => {
+  if (req.user.role !== 'admin') throw new AppError(403, 'فقط مدیر');
+  const [rows] = await pool.query(
+    `SELECT p.id, p.person_code, p.fullname, p.mobile, p.deleted_at,
+            (SELECT GROUP_CONCAT(pt.title) FROM person_roles pr JOIN person_types pt ON pt.id=pr.person_type_id WHERE pr.person_id=p.id) AS roles
+       FROM persons p WHERE p.deleted_at IS NOT NULL ORDER BY p.deleted_at DESC LIMIT 200`);
+  res.json(rows.map((r) => ({ ...r, deleted_jalali: toJalaliDate(r.deleted_at) })));
+}));
+
+router.post('/:id/restore', wrap(async (req, res) => {
+  if (req.user.role !== 'admin') throw new AppError(403, 'فقط مدیر');
+  const id = Number(req.params.id);
+  const [[p]] = await pool.query('SELECT * FROM persons WHERE id=? AND deleted_at IS NOT NULL', [id]);
+  if (!p) throw new AppError(404, 'شخصِ حذف‌شده یافت نشد');
+  // نام‌کاربریِ قبلی اگر هنوز آزاد است برگردد
+  let username = p.username;
+  const prefix = `del${id}_`;
+  if (username && username.startsWith(prefix)) {
+    const orig = username.slice(prefix.length);
+    const [[taken]] = await pool.query('SELECT id FROM persons WHERE username=? AND id<>?', [orig, id]);
+    if (!taken) username = orig;
+  }
+  await pool.query('UPDATE persons SET deleted_at=NULL, is_active=1, username=? WHERE id=?', [username, id]);
+  await pool.query(
+    `INSERT INTO audit_logs (entity_type, entity_id, action, user_id, reason) VALUES ('persons', ?, 'restore', ?, 'بازگردانی')`,
+    [id, req.user.uid || null]);
+  res.json({ ok: true, username });
 }));
 
 export default router;

@@ -230,6 +230,11 @@
 
   <div id="t-restore" class="tabc hidden space-y-6">
     <div class="skeu-card p-4">
+      <h3 class="font-bold text-gray-800 mb-1"><i class="fa-solid fa-user-clock text-green-600 ml-1"></i> بازگردانیِ دامدارها و مشتری‌های حذف‌شده</h3>
+      <p class="text-[11px] text-gray-400 mb-3">اشخاصِ حذف‌شده با همهٔ سوابقشان برمی‌گردند. اتصالِ بله باید دوباره انجام شود.</p>
+      <div class="overflow-x-auto"><table class="w-full text-sm text-right"><thead class="bg-gray-50 text-gray-500"><tr><th class="p-3">کد</th><th class="p-3">نام</th><th class="p-3">نوع</th><th class="p-3">تاریخ حذف</th><th class="p-3"></th></tr></thead><tbody id="restorePersons" class="divide-y divide-gray-100"></tbody></table></div>
+    </div>
+    <div class="skeu-card p-4">
       <h3 class="font-bold text-gray-800 mb-1"><i class="fa-solid fa-trash-arrow-up text-green-600 ml-1"></i> بازگردانیِ کالاهای حذف‌شده</h3>
       <p class="text-[11px] text-gray-400 mb-3">کالاهایی که بایگانی (حذف) شده‌اند؛ می‌توانید دوباره فعالشان کنید تا به انبار و فروش برگردند.</p>
       <div class="overflow-x-auto"><table class="w-full text-sm text-right"><thead class="bg-gray-50 text-gray-500"><tr><th class="p-3">کد</th><th class="p-3">نام</th><th class="p-3">دسته</th><th class="p-3">واحد</th><th class="p-3">عملیات</th></tr></thead><tbody id="restoreTable" class="divide-y divide-gray-100"></tbody></table></div>
@@ -254,8 +259,12 @@ let branches=[]; const ACTION_FA={POST:'ثبت',PUT:'ویرایش',PATCH:'ویر
 function tab(t){ ['sites','users','audit','dairy','packaging','access','print','general','trusted','restore'].forEach(x=>document.getElementById('t-'+x).classList.toggle('hidden', x!==t));
   document.querySelectorAll('.tabbtn').forEach(b=>b.classList.toggle('active', b.dataset.tab===t));
   if(t==='sites') loadSites(); if(t==='users') loadUsers(); if(t==='audit') loadAudit(); if(t==='dairy') loadDairy(); if(t==='packaging') loadPackaging(); if(t==='access') loadAccess(); if(t==='print') loadPrint(); if(t==='general') loadGeneral(); if(t==='trusted') loadTrusted(); if(t==='restore') loadRestore(); }
-async function loadRestore(){ const rows=await api('/products/archived');
+async function loadRestore(){ loadDeletedPersons(); const rows=await api('/products/archived');
   document.getElementById('restoreTable').innerHTML = rows.length? rows.map(p=>`<tr><td class="p-3 text-gray-500">${p.code||'—'}</td><td class="p-3 font-bold">${p.name}</td><td class="p-3">${p.category||'—'}</td><td class="p-3 text-gray-500">${p.unit||''}</td><td class="p-3"><button onclick="restoreProduct(${p.id},'${(p.name||'').replace(/'/g,'')}')" class="text-green-700 font-bold text-xs"><i class="fa-solid fa-rotate-left ml-1"></i> بازگردانی</button></td></tr>`).join('') : '<tr><td colspan="5" class="p-4 text-center text-gray-400">کالای حذف‌شده‌ای نیست</td></tr>'; }
+async function loadDeletedPersons(){ try{ const rows=await api('/persons/deleted/list');
+  document.getElementById('restorePersons').innerHTML = rows.length? rows.map(p=>`<tr><td class="p-3 text-gray-500">${p.person_code||'—'}</td><td class="p-3 font-bold">${p.fullname}</td><td class="p-3">${p.roles||'—'}</td><td class="p-3 text-gray-500">${p.deleted_jalali}</td><td class="p-3"><button onclick="restorePerson(${p.id},'${(p.fullname||'').replace(/'/g,'')}')" class="text-green-700 font-bold text-xs"><i class="fa-solid fa-rotate-left ml-1"></i>بازگردانی</button></td></tr>`).join('')
+    : '<tr><td colspan="5" class="p-4 text-center text-gray-400">شخصِ حذف‌شده‌ای نیست</td></tr>'; }catch(e){ toast(e.message,'err'); } }
+async function restorePerson(id,name){ if(!confirm('«'+name+'» بازگردانده شود؟'))return; try{ await api('/persons/'+id+'/restore',{method:'POST'}); toast('بازگردانده شد'); loadDeletedPersons(); }catch(e){ toast(e.message,'err'); } }
 async function restoreProduct(id,name){ if(!confirm('کالای «'+name+'» بازگردانده شود؟'))return; try{ await api('/products/'+id+'/restore',{method:'POST'}); toast('کالا بازگردانده شد'); loadRestore(); }catch(e){ toast(e.message,'err'); } }
 async function loadPackaging(){
   const [pkgs, prods, s] = await Promise.all([api('/packagings'), api('/products'), api('/settings')]);
