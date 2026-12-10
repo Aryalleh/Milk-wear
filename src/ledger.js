@@ -4,10 +4,13 @@
 import { currentJalaliMonth, toJalaliDate } from './util.js';
 
 // شمارهٔ سفارش روزانه و ساده برای راننده: مثل 14050603-3 (تاریخ شمسی + شمارهٔ روز)
-export async function nextOrderNo(conn) {
-  const [[r]] = await conn.query('SELECT COUNT(*) AS c FROM orders WHERE DATE(ordered_at)=CURDATE()');
+// day (اختیاری، 'YYYY-MM-DD'): برای سفارشِ ثبت‌شده برای روزهای قبل — شماره با تاریخِ همان روز
+export async function nextOrderNo(conn, day = null) {
+  const [[r]] = day
+    ? await conn.query('SELECT COUNT(*) AS c FROM orders WHERE DATE(ordered_at)=?', [day])
+    : await conn.query('SELECT COUNT(*) AS c FROM orders WHERE DATE(ordered_at)=CURDATE()');
   const seq = Number(r.c) + 1;
-  const jd = toJalaliDate(new Date()).replace(/\//g, '');
+  const jd = toJalaliDate(day ? new Date(day + 'T12:00:00') : new Date()).replace(/\//g, '');
   return `${jd}-${seq}`;
 }
 
@@ -34,7 +37,7 @@ const DEFAULT_DIRECTION = {
  */
 export async function postTransaction(conn, {
   personId, txType, amount, sourceType, sourceId,
-  description, direction, branchId = null, userId = null, month = null,
+  description, direction, branchId = null, userId = null, month = null, txDate = null,
 }) {
   const dir = direction || DEFAULT_DIRECTION[txType];
   if (!dir) throw new Error(`جهت نامشخص برای نوع تراکنش: ${txType}`);
@@ -52,9 +55,9 @@ export async function postTransaction(conn, {
   const [r] = await conn.query(
     `INSERT INTO transactions
        (branch_id, person_id, tx_type, direction, amount, year_month_jalali,
-        source_type, source_id, description, created_by)
-     VALUES (?,?,?,?,?,?,?,?,?,?)`,
-    [branchId, personId, txType, dir, amount, ym, sourceType, sourceId || null, description || null, userId]
+        source_type, source_id, description, created_by, tx_date)
+     VALUES (?,?,?,?,?,?,?,?,?,?, COALESCE(?, CURRENT_TIMESTAMP))`,
+    [branchId, personId, txType, dir, amount, ym, sourceType, sourceId || null, description || null, userId, txDate]
   );
 
   await recomputeBalance(conn, personId);

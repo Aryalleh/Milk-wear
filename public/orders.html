@@ -71,6 +71,16 @@
 <div id="createModal" class="hidden fixed inset-0 bg-black/40 z-50 flex items-end md:items-center justify-center p-0 md:p-4 overflow-y-auto">
   <div class="bg-white w-full md:max-w-lg rounded-t-2xl md:rounded-2xl p-5 max-h-[94vh] overflow-y-auto">
     <div class="flex justify-between items-center mb-4"><h3 id="createTitle" class="font-black text-gray-800">سفارش / فروش جدید</h3><button onclick="closeCreate()" class="text-gray-400 text-2xl">&times;</button></div>
+    <!-- تاریخ سفارش: امروز یا روزهای قبلِ بسته‌نشده -->
+    <div id="odBox" class="mb-3">
+      <label for="odJ" class="text-xs text-gray-500 block mb-1">تاریخ سفارش</label>
+      <div class="flex gap-2 items-center">
+        <input id="odJ" data-jdp data-jdp-target-value-input="#odG" data-jdp-target-value-type="gregorian" data-jdp-max-date="today" readonly class="input-skeu rounded-lg px-3 py-2.5 w-40 font-bold" onchange="odChanged()">
+        <input type="hidden" id="odG">
+        <button type="button" onclick="setOrderDay(todayISO())" class="bg-gray-100 text-gray-700 px-3 py-2.5 rounded-lg font-bold text-sm">امروز</button>
+      </div>
+      <p id="odHint" class="text-[11px] mt-1"></p>
+    </div>
     <!-- طرف حساب -->
     <label class="text-xs text-gray-500 block mb-1">طرف حساب</label>
     <div class="flex gap-2">
@@ -358,7 +368,18 @@ function openCreate(){ cust=null; ff='delivery'; editId=null; window._payFull=fa
   document.getElementById('cart').innerHTML=''; addRow();
   const canDeliver=(window.__user?.role!=='driver');
   document.querySelector('.ffbtn[data-ff="delivery"]').style.display=canDeliver?'':'none';
-  setFF(canDeliver?'delivery':'pickup'); calc(); document.getElementById('createModal').classList.remove('hidden');  setTimeout(payPreview,0); }
+  setFF(canDeliver?'delivery':'pickup'); calc(); document.getElementById('createModal').classList.remove('hidden');  setTimeout(payPreview,0); 
+  // پیش‌فرضِ تاریخ: روزی که در لیست انتخاب شده (اگر یک روزِ گذشته/امروز است)، وگرنه امروز
+  document.getElementById('odBox').classList.remove('hidden');
+  setOrderDay(isSingle() && sel.from<=todayISO() ? sel.from : todayISO()); }
+// ----- تاریخ سفارش -----
+function setOrderDay(iso){ document.getElementById('odG').value=iso; document.getElementById('odJ').value=jInput(iso); odChanged(); }
+function odChanged(){ const iso=document.getElementById('odG').value||todayISO(), h=document.getElementById('odHint');
+  if(iso>todayISO()){ h.className='text-[11px] mt-1 text-red-600 font-bold'; h.textContent='تاریخ آینده مجاز نیست'; return; }
+  if(iso===todayISO()){ h.className='text-[11px] mt-1 text-gray-400'; h.textContent='امروز'; return; }
+  h.className='text-[11px] mt-1 text-amber-700 font-bold';
+  h.innerHTML='<i class="fa-solid fa-clock-rotate-left ml-1"></i>این سفارش برای '+dayLong(iso)+' ثبت می‌شود (اگر آن روز بسته نشده باشد)'; }
+function orderDayForSubmit(){ const iso=document.getElementById('odG').value; return iso && iso!==todayISO() ? iso : null; }
 function closeCreate(){ document.getElementById('createModal').classList.add('hidden'); }
 function setFF(v){ ff=v; document.querySelectorAll('.ffbtn').forEach(b=>b.className='ffbtn flex-1 py-2.5 rounded-xl border-2 font-bold text-sm '+(b.dataset.ff===v?'border-green-600 bg-green-50 text-green-700':'border-gray-200 text-gray-500'));
   document.getElementById('destWrap').style.display = v==='delivery'?'block':'none'; }
@@ -403,6 +424,7 @@ async function editOrder(id){ const d=await api('/orders/'+id); const o=d.order;
   document.getElementById('detModal').classList.add('hidden');
   openCreate(); editId=id;
   document.getElementById('createTitle').textContent='ویرایش سفارش '+o.order_no;
+  document.getElementById('odBox').classList.add('hidden');   // ویرایش در همان روزِ خودِ سفارش می‌ماند
   cust={id:d.person.id,name:d.person.fullname,code:d.person.person_code};
   const chip=document.getElementById('custChip'); chip.innerHTML=`<i class="fa-solid fa-user"></i> ${d.person.fullname} (${d.person.person_code})`; chip.classList.remove('hidden');
   document.getElementById('dest').value=o.destination||''; document.getElementById('noPack').checked=!!o.no_packaging;
@@ -431,14 +453,15 @@ function payFullBtn(){ window._payFull=true; window._payMode=null; quoteNow().th
 async function submitOrder(allowNeg){ const errEl=document.getElementById('createErr'); errEl.textContent='';
   if(!cust){ errEl.textContent='طرف حساب را انتخاب کنید'; return; }
   const items=readCart(); if(!items.length){ errEl.textContent='حداقل یک قلم کالا لازم است'; return; }
-  const body={person_id:cust.id, branch_id:branchId, warehouse_id:warehouse, fulfillment_type:ff, destination:ff==='delivery'?(document.getElementById('dest').value||null):null, items, paid_amount:toRial(document.getElementById('paidAmount').value||0), paid_full:!!window._payFull, pay_mode:window._payMode||null, payment_method:'cash', print:document.getElementById('doPrint').checked, allow_negative:!!allowNeg, no_packaging:document.getElementById('noPack').checked};
+  const body={person_id:cust.id, branch_id:branchId, warehouse_id:warehouse, fulfillment_type:ff, destination:ff==='delivery'?(document.getElementById('dest').value||null):null, items, paid_amount:toRial(document.getElementById('paidAmount').value||0), paid_full:!!window._payFull, pay_mode:window._payMode||null, order_date:orderDayForSubmit(), payment_method:'cash', print:document.getElementById('doPrint').checked, allow_negative:!!allowNeg, no_packaging:document.getElementById('noPack').checked};
   try{
     if(editId){ const r=await api('/orders/'+editId+'/edit',{method:'PUT',body:{items,destination:document.getElementById('dest').value||null,allow_negative:!!allowNeg,no_packaging:document.getElementById('noPack').checked}}); closeCreate();
       let msg='سفارش ویرایش شد'; const b=Number(r&&r.balance);
       if(b>0) msg+=` · اعتبار برای دفعهٔ بعد: ${money(b)}`; else if(b<0) msg+=` · بدهیِ دفعهٔ بعد: ${money(-b)}`;
       toast(msg); load(); return; }
+    if(body.order_date && body.order_date>todayISO()){ errEl.textContent='تاریخ آینده مجاز نیست'; return; }
     await api('/orders',{method:'POST',body});
-    closeCreate(); toast(ff==='pickup'?'فروش ثبت شد':'سفارش ثبت و به صف بار رفت'); load();
+    closeCreate(); toast((ff==='pickup'?'فروش ثبت شد':'سفارش ثبت و به صف بار رفت')+(body.order_date?(' · برای '+dayLong(body.order_date)):'')); load();
   }catch(e){
     if(!allowNeg && /کسری موجودی/.test(e.message)){
       if(confirm(e.message+'\n\nبا این‌حال ثبت شود؟ (موجودی منفی می‌شود)')) return submitOrder(true);

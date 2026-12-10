@@ -210,6 +210,19 @@ router.post('/quote', wrap(async (req, res) => {
   res.json({ goods_total: goods, packaging_cost: packaging, grand_total: goods + packaging, margin_pct: marginPct });
 }));
 
+// تاریخِ سفارش: امروز (پیش‌فرض) یا یکی از روزهای قبل که «بسته» نشده. آینده مجاز نیست.
+//  خروجی: day='YYYY-MM-DD' (یا null برای امروز)، at='YYYY-MM-DD HH:MM:SS' (ساعتِ فعلی در همان روز)، month=ماهِ شمسی
+async function resolveOrderDay(input, branchId) {
+  const [[t]] = await pool.query("SELECT DATE_FORMAT(CURDATE(),'%Y-%m-%d') d, DATE_FORMAT(NOW(),'%H:%i:%s') tm");
+  const today = t.d;
+  if (!input || input === today) return { day: null, at: null, month: currentJalaliMonth() };
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(String(input))) throw new AppError(400, 'تاریخِ سفارش نامعتبر است');
+  if (input > today) throw new AppError(400, 'ثبتِ سفارش برای روزهای آینده ممکن نیست');
+  try { await assertDayOpen(pool, input, branchId || null); }   // روزِ بسته‌شده: ثبت ممکن نیست
+  catch (e) { if (e.status === 409) throw new AppError(409, `روز ${toJalaliDate(new Date(input + 'T12:00:00'))} بسته شده است؛ ثبتِ سفارش برای آن روز ممکن نیست.`); throw e; }
+  return { day: input, at: `${input} ${t.tm}`, month: currentJalaliMonth(new Date(input + 'T12:00:00')) };
+}
+
 router.post('/', wrap(async (req, res) => {
   if (req.user.kind !== 'staff') throw new AppError(403, 'فقط کارمندان می‌توانند فروش ثبت کنند');
   const { person_id, items, warehouse_id, note, branch_id,
@@ -226,6 +239,9 @@ router.post('/', wrap(async (req, res) => {
   const paidFull = req.body.paid_full === true;             // «پرداخت فاکتور» = دقیقاً برابر جمع نهایی (با ظرف)
   const settleAll = req.body.pay_mode === 'settle';          // «تسویهٔ کامل» = جمع فاکتور + بدهیِ قبلی (مانده صفر می‌شود)
   const marginPct = await packagingMargin();
+
+  // تاریخِ سفارش (اختیاری): ثبت برای روزهای قبل — به شرطِ باز بودنِ آن روز. پیش‌فرض: امروز
+  const { day: orderDay, at: orderAt, month: orderMonth } = await resolveOrderDay(req.body.order_date, branch_id);
 
   const result = await withTx(async (conn) => {
     let total = 0;
@@ -256,15 +272,15 @@ router.post('/', wrap(async (req, res) => {
       throw err;
     }
 
-    const orderNo = await nextOrderNo(conn);
+    const orderNo = await nextOrderNo(conn, orderDay);
     // حضوری = همان‌جا تحویل شد؛ ارسالی = در صفِ راننده
     const status = fulfill === 'pickup' ? 'delivered' : 'queued';
     const [o] = await conn.query(
       `INSERT INTO orders (branch_id, order_no, waybill_no, person_id, channel, fulfillment_type, no_packaging, status,
-                           warehouse_id, total_amount, paid_amount, note, destination, created_by)
-       VALUES (?,?,?,?, 'distribution', ?, ?, ?, ?,?,?,?,?,?)`,
+                           warehouse_id, total_amount, paid_amount, note, destination, created_by, ordered_at)
+       VALUES (?,?,?,?, 'distribution', ?, ?, ?, ?,?,?,?,?,?, COALESCE(?, CURRENT_TIMESTAMP))`,
       [branch_id || null, orderNo, orderNo, person_id, fulfill, noPackaging ? 1 : 0, status,
-       warehouse_id || null, total, paid, note || null, destination || null, req.user?.uid || null]);
+       warehouse_id || null, total, paid, note || null, destination || null, req.user?.uid || null, orderAt]);
     const orderId = o.insertId;
 
     let packagingTotal = 0;
@@ -287,9 +303,9 @@ router.post('/', wrap(async (req, res) => {
       if (ln.prod.track_stock && warehouse_id) {
         await conn.query(
           `INSERT INTO stock_movements
-             (branch_id, warehouse_id, product_id, direction, quantity, source_type, source_id, created_by)
-           VALUES (?,?,?, 'out', ?, 'sale', ?, ?)`,
-          [branch_id || null, warehouse_id, ln.prod.id, ln.quantity, orderId, req.user?.uid || null]);
+             (branch_id, warehouse_id, product_id, direction, quantity, source_type, source_id, created_by, occurred_at)
+           VALUES (?,?,?, 'out', ?, 'sale', ?, ?, COALESCE(?, CURRENT_TIMESTAMP))`,
+          [branch_id || null, warehouse_id, ln.prod.id, ln.quantity, orderId, req.user?.uid || null, orderAt]);
         await conn.query(
           `INSERT INTO stock_balances (warehouse_id, product_id, quantity, last_movement_at)
            VALUES (?,?,?, NOW())
@@ -316,20 +332,20 @@ router.post('/', wrap(async (req, res) => {
       personId: person_id, txType: hasFeed ? 'FEED_SALE' : 'PRODUCT_SALE', amount: grandTotal,
       sourceType: 'order', sourceId: orderId,
       description: lines.map((l) => `${l.prod.name}×${l.quantity}`).join('، ') + (packagingTotal ? ` + ظرف` : ''),
-      branchId: branch_id || null, userId: req.user?.uid, month: currentJalaliMonth(),
+      branchId: branch_id || null, userId: req.user?.uid, month: orderMonth, txDate: orderAt,
     });
 
     // پرداخت هنگام ثبت (نقد/کارت) — دریافت از مشتری
     if (finalPaid > 0) {
       const [pay] = await conn.query(
-        `INSERT INTO payments (branch_id, person_id, direction, method, amount, note, created_by)
-         VALUES (?,?, 'in', ?, ?, 'دریافت هنگام فروش', ?)`,
-        [branch_id || null, person_id, payment_method, finalPaid, req.user?.uid || null]);
+        `INSERT INTO payments (branch_id, person_id, direction, method, amount, note, created_by, paid_at)
+         VALUES (?,?, 'in', ?, ?, 'دریافت هنگام فروش', ?, COALESCE(?, CURRENT_TIMESTAMP))`,
+        [branch_id || null, person_id, payment_method, finalPaid, req.user?.uid || null, orderAt]);
       await postTransaction(conn, {
         personId: person_id, txType: 'PAYMENT_IN', amount: finalPaid,
         sourceType: 'payment', sourceId: pay.insertId,
         description: finalPaid > grandTotal ? 'دریافت هنگام فروش (+ پرداخت بدهی قبلی)' : 'دریافت هنگام فروش',
-        branchId: branch_id || null, userId: req.user?.uid, month: currentJalaliMonth(),
+        branchId: branch_id || null, userId: req.user?.uid, month: orderMonth, txDate: orderAt,
       });
     }
 
@@ -337,10 +353,10 @@ router.post('/', wrap(async (req, res) => {
     const receiptNo = `RC${Date.now().toString().slice(-10)}`;
     const token = crypto.randomBytes(16).toString('hex');
     const [rc] = await conn.query(
-      `INSERT INTO receipts (branch_id, receipt_no, public_token, person_id, year_month_jalali, order_id,
+      `INSERT INTO receipts (branch_id, receipt_no, public_token, person_id, year_month_jalali, order_id, issued_at,
                              milk_amount, purchase_amount, net_amount, balance_after, note, created_by)
-       VALUES (?,?,?,?,?,?, 0, ?, ?, ?, ?, ?)`,
-      [branch_id || null, receiptNo, token, person_id, currentJalaliMonth(), orderId,
+       VALUES (?,?,?,?,?,?, COALESCE(?, CURRENT_TIMESTAMP), 0, ?, ?, ?, ?, ?)`,
+      [branch_id || null, receiptNo, token, person_id, orderMonth, orderId, orderAt,
        grandTotal, -grandTotal, balanceAfter, note || null, req.user?.uid || null]);
 
     return { id: orderId, order_no: orderNo, total_amount: grandTotal, paid_amount: finalPaid,
@@ -431,7 +447,8 @@ router.put('/:id/edit', wrap(async (req, res) => {
       personId: order.person_id, txType: hasFeed ? 'FEED_SALE' : 'PRODUCT_SALE', amount: grandTotal,
       sourceType: 'order', sourceId: order.id,
       description: 'ویرایش: ' + lines.map((l) => `${l.prod.name}×${l.qty}`).join('، ') + (packagingTotal ? ' + ظرف' : ''),
-      branchId, userId: req.user?.uid, month: currentJalaliMonth(),
+      // فروشِ ویرایش‌شده در همان روزِ سفارش می‌ماند (برای سفارش‌های ثبت‌شده برای روزهای قبل هم درست است)
+      branchId, userId: req.user?.uid, month: currentJalaliMonth(new Date(order.ordered_at)), txDate: order.ordered_at,
     });
     const balanceAfter = await recomputeBalance(conn, order.person_id);
     await conn.query('UPDATE receipts SET purchase_amount=?, net_amount=?, balance_after=? WHERE order_id=?',
