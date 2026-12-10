@@ -6,7 +6,7 @@ import { Router } from 'express';
 import { pool } from '../db.js';
 import { getAgentToken, isLightPrint } from '../print.js';
 import { docHTML } from '../thermal.js';
-import { receiptAccount } from './receipts.js';
+import { receiptAccount } from '../account.js';
 import { renderHtmlToPng, renderElementToPng, browserReady, markBrowserBad } from '../render.js';
 import { AppError, wrap } from '../util.js';
 

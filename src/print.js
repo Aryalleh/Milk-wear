@@ -2,6 +2,7 @@
 // Copyright (c) 2026 Aryalleh (https://github.com/Aryalleh)
 // Required Notice: keep this header in all copies. Noncommercial use only; see LICENSE and NOTICE. [id: 8b463744-6dd1-4479-9e2a-35f8cab84656]
 // صف چاپ سمت سرور + عکس‌برداری از اسناد برای پرینت‌ایجنت (ESC/POS 80mm)
+import { orderAccount } from './account.js';
 import crypto from 'crypto';
 import { pool } from './db.js';
 import { toJalaliDate, toJalaliDateTime } from './util.js';
@@ -67,24 +68,12 @@ export async function buildWaybillPayload(orderId) {
   const [[receipt]] = await pool.query(
     'SELECT public_token FROM receipts WHERE order_id = ? ORDER BY id DESC LIMIT 1', [orderId]);
 
-  // بدهیِ قبل/بعدِ همین بارنامه — از روی تراکنش‌های خودِ این سفارش
-  const [[otx]] = await pool.query(
-    `SELECT MIN(id) minId, MIN(tx_date) minDate,
-            COALESCE(SUM(CASE WHEN direction='credit' THEN amount ELSE -amount END),0) delta
-       FROM transactions WHERE person_id=? AND status='active' AND source_type='order' AND source_id=?`,
-    [order.person_id, orderId]);
-  let balanceBefore = 0, balanceAfter = 0;
-  if (otx && otx.minId != null) {
-    const [[bf]] = await pool.query(
-      `SELECT COALESCE(SUM(CASE WHEN direction='credit' THEN amount ELSE -amount END),0) b
-         FROM transactions WHERE person_id=? AND status='active' AND (tx_date < ? OR (tx_date = ? AND id < ?))`,
-      [order.person_id, otx.minDate, otx.minDate, otx.minId]);
-    balanceBefore = Number(bf.b);
-    balanceAfter = balanceBefore + Number(otx.delta);
-  } else {
-    const [[ab]] = await pool.query('SELECT current_balance FROM account_balances WHERE person_id=?', [order.person_id]);
-    balanceAfter = Number(ab?.current_balance || 0); balanceBefore = balanceAfter;
-  }
+  // بدهیِ قبل/بعدِ همین بارنامه — همان محاسبهٔ فاکتور (بر اساسِ تاریخِ روز، با پرداخت‌های همراه و بعدی)
+  const acc = await orderAccount(orderId).catch(() => null);
+  const [[ab]] = await pool.query('SELECT current_balance FROM account_balances WHERE person_id=?', [order.person_id]);
+  const cur = Number(ab?.current_balance || 0);
+  const balanceBefore = acc ? acc.previous : cur;
+  const balanceAfter = acc ? acc.after : cur;
 
   return {
     branch_id: order.branch_id,
@@ -104,6 +93,7 @@ export async function buildWaybillPayload(orderId) {
       total: Number(order.total_amount),
       balance_before: balanceBefore,
       balance_after: balanceAfter,
+      paid: acc ? acc.paid : 0,
       // QR بارنامه به فاکتورِ همین سفارش اشاره می‌کند
       qr_token: receipt?.public_token || null,
       qr_url: await qrUrl(receipt?.public_token),
