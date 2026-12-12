@@ -4,7 +4,8 @@
 // اتصال به سامانهٔ فاکتور (رشنونگ) برای تیکت‌های پشتیبانی.
 // تیکت اول در دیتابیسِ همین برنامه ذخیره می‌شود (اگر اینترنت قطع باشد چیزی گم نمی‌شود)،
 // بعد به رشنونگ فرستاده می‌شود؛ وضعیت، رایگان/با فاکتور بودن، پاسخ و شمارهٔ فاکتور هر چند دقیقه برمی‌گردد.
-//   .env:  SUPPORT_API_URL=https://invoice.example.com   SUPPORT_API_KEY=xrt_…  (از «تیکت‌ها ← نصب‌ها و کلیدها» در رشنونگ)
+//   تنظیم: مدیر در صفحهٔ «پشتیبانی» آدرس و کلید را وارد می‌کند؛ یا در .env با SUPPORT_API_URL و SUPPORT_API_KEY (اولویت دارد).
+//   کلید از «تیکت‌ها ← نصب‌ها و کلیدها» در رشنونگ گرفته می‌شود.
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
@@ -18,30 +19,81 @@ export const APP_VERSION = (() => {
 const KIND = { bug: 'BUG', feature: 'FEATURE', question: 'QUESTION' };
 const PRIORITY = { low: 'LOW', normal: 'NORMAL', high: 'HIGH', urgent: 'URGENT' };
 
-export function supportConfig() {
-  const url = (process.env.SUPPORT_API_URL || '').trim().replace(/\/+$/, '');
-  const key = (process.env.SUPPORT_API_KEY || '').trim();
-  return { url, key, configured: /^https?:\/\//.test(url) && key.startsWith('xrt_') };
+const URL_RE = /^https?:\/\/[^\s/]+(\/[^\s]*)?$/i;
+const KEY_RE = /^xrt_[A-Za-z0-9_-]{20,}$/;
+const norm = (url, key) => ({ url: String(url || '').trim().replace(/\/+$/, ''), key: String(key || '').trim() });
+const validConfig = ({ url, key }) => URL_RE.test(url) && KEY_RE.test(key);
+
+// تنظیمِ ذخیره‌شده از صفحهٔ «پشتیبانی» (کش می‌شود تا کرون هر بار دیتابیس را نخواند)
+let dbCache = null;
+async function dbConfig() {
+  if (dbCache) return dbCache;
+  const [rows] = await pool.query(
+    "SELECT `key`, value_json FROM settings WHERE scope='global' AND `key` IN ('support_api_url','support_api_key')");
+  const m = {};
+  for (const r of rows) {
+    // mysql2 ستونِ JSON را گاهی پارس‌شده (رشتهٔ خام) و گاهی متن برمی‌گرداند؛ هر دو حالت درست خوانده شود
+    try { m[r.key] = typeof r.value_json === 'string' ? JSON.parse(r.value_json) : r.value_json; } catch { m[r.key] = r.value_json; }
+  }
+  dbCache = norm(m.support_api_url, m.support_api_key);
+  return dbCache;
 }
 
-async function remote(method, p, body) {
-  const { url, key, configured } = supportConfig();
-  if (!configured) throw new Error('اتصال به پشتیبانی تنظیم نشده (SUPPORT_API_URL / SUPPORT_API_KEY)');
-  const res = await fetch(url + '/api/public/tickets' + p, {
-    method,
-    headers: {
-      'Content-Type': 'application/json',
-      Authorization: 'Bearer ' + key,
-      'X-Requested-With': 'XMLHttpRequest',   // سامانهٔ فاکتور درخواستِ تغییردهنده را بدون این سربرگ رد می‌کند
-      ...(APP_VERSION ? { 'X-App-Version': APP_VERSION } : {}),
-    },
-    body: body ? JSON.stringify(body) : undefined,
-    signal: AbortSignal.timeout(15_000),
-  });
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok || !data.ok) {
-    const msg = data?.error?.message || `HTTP ${res.status}`;
-    throw new Error(res.status === 401 ? 'کلید پشتیبانی نامعتبر است' : msg);
+/** اول .env (اگر پر باشد)، بعد تنظیمی که مدیر در صفحهٔ پشتیبانی وارد کرده. */
+export async function supportConfig() {
+  const env = norm(process.env.SUPPORT_API_URL, process.env.SUPPORT_API_KEY);
+  if (env.url || env.key) return { ...env, source: 'env', configured: validConfig(env) };
+  const db = await dbConfig();
+  return { ...db, source: db.url || db.key ? 'db' : null, configured: validConfig(db) };
+}
+
+/** ذخیرهٔ آدرس و کلید (فقط از مسیرِ مدیر و بعد از آزمایشِ اتصال). مقدارِ خالی = حذف. */
+export async function saveSupportConfig(url, key) {
+  for (const [k, v] of [['support_api_url', url], ['support_api_key', key]]) {
+    if (v) {
+      await pool.query(
+        `INSERT INTO settings (scope, scope_id, \`key\`, value_json) VALUES ('global', NULL, ?, ?)
+         ON DUPLICATE KEY UPDATE value_json = VALUES(value_json)`, [k, JSON.stringify(v)]);
+    } else {
+      await pool.query("DELETE FROM settings WHERE scope='global' AND `key` = ?", [k]);
+    }
+  }
+  dbCache = null;
+}
+
+/** آزمایشِ اتصال با آدرس و کلیدِ داده‌شده، قبل از ذخیره. خطا = پیامِ قابل‌فهم. */
+export async function testConnection(url, key) {
+  const cfg = norm(url, key);
+  if (!URL_RE.test(cfg.url)) throw new Error('آدرس باید با http:// یا https:// شروع شود، مثل https://invoice.example.com');
+  if (!KEY_RE.test(cfg.key)) throw new Error('کلید باید با xrt_ شروع شود (از «تیکت‌ها ← نصب‌ها و کلیدها» در سامانهٔ فاکتور)');
+  await remote('GET', '?since=2999-01-01T00:00:00.000Z', null, { ...cfg, configured: true });
+  return cfg;
+}
+
+async function remote(method, p, body, cfgArg) {
+  const cfg = cfgArg || await supportConfig();
+  if (!cfg.configured) throw new Error('اتصال به پشتیبانی تنظیم نشده است');
+  let res;
+  try {
+    res = await fetch(cfg.url + '/api/public/tickets' + p, {
+      method,
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: 'Bearer ' + cfg.key,
+        'X-Requested-With': 'XMLHttpRequest',   // سامانهٔ فاکتور درخواستِ تغییردهنده را بدون این سربرگ رد می‌کند
+        ...(APP_VERSION ? { 'X-App-Version': APP_VERSION } : {}),
+      },
+      body: body ? JSON.stringify(body) : undefined,
+      signal: AbortSignal.timeout(15_000),
+    });
+  } catch (e) {
+    throw new Error('سامانهٔ فاکتور در دسترس نیست (' + (e.cause?.code || e.name || 'network') + ')');
+  }
+  const data = await res.json().catch(() => null);
+  if (!res.ok || !data?.ok) {
+    if (res.status === 401) throw new Error('کلید پشتیبانی نامعتبر است');
+    if (!data?.error) throw new Error('در این آدرس سامانهٔ فاکتور پیدا نشد (HTTP ' + res.status + ')');
+    throw new Error(data.error.message || `HTTP ${res.status}`);
   }
   return data.data;
 }
@@ -78,7 +130,7 @@ export async function pushTicket(row) {
   }
 }
 
-/** تیکت‌هایی که هنوز نرسیده‌اند (مثلاً به‌خاطر قطعی اینترنت) دوباره فرستاده می‌شوند. */
+/** تیکت‌هایی که هنوز نرسیده‌اند (مثلاً به‌خاطر قطعی اینترنت یا نبودِ تنظیمات) دوباره فرستاده می‌شوند. */
 export async function pushPending() {
   const [rows] = await pool.query('SELECT * FROM support_tickets WHERE sent_at IS NULL ORDER BY id LIMIT 20');
   let sent = 0;
@@ -103,9 +155,9 @@ export async function pullUpdates({ full = false } = {}) {
   return { updated };
 }
 
-/** ارسالِ معوق‌ها + دریافتِ وضعیت‌ها. از کرون و دکمهٔ «به‌روزرسانی» صدا زده می‌شود. */
+/** ارسالِ معوق‌ها + دریافتِ وضعیت‌ها. از کرون، دکمهٔ «به‌روزرسانی» و بعد از ذخیرهٔ تنظیمات صدا زده می‌شود. */
 export async function syncSupport(opts) {
-  if (!supportConfig().configured) return { configured: false };
+  if (!(await supportConfig()).configured) return { configured: false };
   const push = await pushPending();
   const pull = await pullUpdates(opts);
   return { configured: true, ...push, ...pull };

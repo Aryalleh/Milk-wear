@@ -9,17 +9,24 @@ import { AppError, wrap } from '../util.js';
 import { clearCurrencyCache } from '../currency.js';
 
 const router = Router();
+// کلیدهایی که فقط از مسیرِ اختصاصی‌شان (با آزمایش و اعتبارسنجی) تنظیم می‌شوند و در فهرستِ عمومی برنمی‌گردند
+const HIDDEN = ['support_api_key'];
+const RESERVED = ['support_api_url', 'support_api_key'];
 
 router.get('/', wrap(async (req, res) => {
   const [rows] = await pool.query("SELECT `key`, value_json FROM settings WHERE scope='global'");
   const map = {};
-  for (const r of rows) { try { map[r.key] = JSON.parse(r.value_json); } catch { map[r.key] = r.value_json; } }
+  for (const r of rows) {
+    if (HIDDEN.includes(r.key)) continue;   // اسرار به مرورگرِ کارمندان نمی‌رود
+    try { map[r.key] = JSON.parse(r.value_json); } catch { map[r.key] = r.value_json; }
+  }
   res.json(map);
 }));
 
 router.put('/:key', requireRole('admin'), wrap(async (req, res) => {
   let { value } = req.body;
   if (value === undefined) throw new AppError(400, 'مقدار لازم است');
+  if (RESERVED.includes(req.params.key)) throw new AppError(400, 'این تنظیم از صفحهٔ «پشتیبانی» انجام می‌شود');
   if (req.params.key === 'public_base_url') {
     value = String(value || '').trim().replace(/\/+$/, '');
     if (value && !/^https?:\/\/[^\s/]+(\/[^\s]*)?$/i.test(value))

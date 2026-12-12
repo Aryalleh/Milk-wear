@@ -14,9 +14,28 @@
 </head>
 <body class="bg-dairy-bg min-h-screen pb-28 md:pb-8">
 <main class="max-w-[1000px] mx-auto p-4 md:p-6 space-y-6">
-  <div id="spNotConfigured" class="hidden rounded-xl border border-amber-300 bg-amber-50 text-amber-800 p-4 text-sm">
+  <!-- اتصال به سامانهٔ فاکتور: بار اول (یا تغییر) — فقط مدیر -->
+  <div id="spSetup" class="hidden skeu-card p-6 border-2 border-amber-200">
+    <h3 class="font-bold text-gray-800 mb-1"><i class="fa-solid fa-plug text-amber-600 ml-1"></i> اتصال به پشتیبانی</h3>
+    <p class="text-xs text-gray-500 mb-4">آدرس سامانهٔ فاکتور و کلیدِ این برنامه را وارد کنید. کلید را پشتیبانی از بخشِ «تیکت‌ها ← نصب‌ها و کلیدها» به شما می‌دهد. تا وقتی اتصال برقرار نشده، تیکت‌ها همین‌جا ذخیره می‌مانند و بعد خودکار ارسال می‌شوند.</p>
+    <div class="grid gap-3 md:grid-cols-2">
+      <div><label for="spCfgUrl" class="text-xs text-gray-500 block mb-1">آدرس سامانهٔ فاکتور</label>
+        <input id="spCfgUrl" dir="ltr" autocomplete="off" class="input-skeu rounded-lg px-3 py-2 w-full font-mono text-sm" placeholder="https://invoice.example.com"></div>
+      <div><label for="spCfgKey" class="text-xs text-gray-500 block mb-1">کلید</label>
+        <input id="spCfgKey" type="password" dir="ltr" autocomplete="new-password" class="input-skeu rounded-lg px-3 py-2 w-full font-mono text-sm" placeholder="xrt_…"></div>
+    </div>
+    <div class="flex flex-wrap items-center justify-between gap-3 mt-4">
+      <p id="spCfgErr" class="text-red-600 text-xs" role="alert"></p>
+      <div class="flex gap-2">
+        <button id="spCfgRemove" onclick="spCfgRemove()" class="hidden px-4 py-2.5 rounded-lg font-bold text-red-600 hover:bg-red-50">قطع اتصال</button>
+        <button id="spCfgCancel" onclick="spCfgShow(false)" class="hidden px-4 py-2.5 rounded-lg font-bold text-gray-600 hover:bg-gray-100">انصراف</button>
+        <button id="spCfgSave" onclick="spCfgSave()" class="btn-skeu text-white px-6 py-2.5 rounded-lg font-bold">آزمایش و ذخیره</button>
+      </div>
+    </div>
+  </div>
+  <div id="spAskAdmin" class="hidden rounded-xl border border-amber-300 bg-amber-50 text-amber-800 p-4 text-sm">
     <i class="fa-solid fa-triangle-exclamation ml-1"></i>
-    اتصال به پشتیبانی هنوز تنظیم نشده است. تیکت‌ها ذخیره می‌شوند و بعد از تنظیمِ <span dir="ltr" class="font-mono">SUPPORT_API_URL</span> و <span dir="ltr" class="font-mono">SUPPORT_API_KEY</span> در فایل <span dir="ltr" class="font-mono">.env</span> خودکار ارسال می‌شوند.
+    اتصال به پشتیبانی هنوز تنظیم نشده است. تیکت‌ها ذخیره می‌شوند و بعد از اینکه مدیر اتصال را در همین صفحه تنظیم کرد، خودکار ارسال می‌شوند.
   </div>
 
   <div class="skeu-card p-6">
@@ -40,7 +59,7 @@
 
   <div class="skeu-card overflow-hidden">
     <div class="p-4 border-b border-gray-100 bg-gray-50/50 flex items-center justify-between gap-3">
-      <h3 class="font-bold text-gray-700">تیکت‌های ما</h3>
+      <div><h3 class="font-bold text-gray-700">تیکت‌های ما</h3><div id="spConn" class="text-xs text-gray-400 mt-0.5"></div></div>
       <button id="spSyncBtn" onclick="spSync()" class="text-sm text-green-700 font-bold"><i class="fa-solid fa-rotate ml-1"></i>به‌روزرسانی</button>
     </div>
     <div id="spList" class="divide-y divide-gray-100"></div>
@@ -95,12 +114,55 @@ function spRow(t){
 }
 function faDateTime(s){ try { return new Intl.DateTimeFormat('fa-IR',{ dateStyle:'short', timeStyle:'short' }).format(new Date(String(s).replace(' ','T'))); } catch { return ''; } }
 
+let spInfo = null;
 async function spLoad(){
   const r = await api('/support');
-  document.getElementById('spNotConfigured').classList.toggle('hidden', r.configured);
-  document.getElementById('spSyncBtn').classList.toggle('hidden', !r.configured);
+  spInfo = r;
+  const c = r.connection || {};
+  document.getElementById('spSetup').classList.toggle('hidden', c.configured || !r.can_configure);
+  document.getElementById('spAskAdmin').classList.toggle('hidden', c.configured || r.can_configure);
+  document.getElementById('spSyncBtn').classList.toggle('hidden', !c.configured);
+  if (!c.configured && r.can_configure) spCfgFill(c);
+  const change = r.can_configure && c.source === 'db' ? ' · <a href="#" onclick="spCfgShow(true);return false" class="text-green-700 font-bold">تغییر</a>' : '';
+  document.getElementById('spConn').innerHTML = c.configured
+    ? `<i class="fa-solid fa-circle-check text-green-600 ml-1"></i>متصل به <span dir="ltr">${esc(c.url)}</span> · کلید <span dir="ltr">…${esc(c.key_hint)}</span>${c.source === 'env' ? ' (از فایل .env)' : ''}${change}`
+    : '<i class="fa-solid fa-circle-xmark text-amber-500 ml-1"></i>به پشتیبانی وصل نیست';
   document.getElementById('spVersion').textContent = r.app_version ? 'نسخهٔ برنامه: ' + r.app_version : '';
   document.getElementById('spList').innerHTML = r.tickets.map(spRow).join('') || '<p class="p-6 text-center text-gray-400 text-sm">هنوز تیکتی ثبت نشده است.</p>';
+}
+function spCfgFill(c){
+  document.getElementById('spCfgUrl').value = c.url || '';
+  document.getElementById('spCfgKey').value = '';
+  document.getElementById('spCfgKey').placeholder = c.key_hint ? `خالی = همان کلیدِ فعلی (…${c.key_hint})` : 'xrt_…';
+  document.getElementById('spCfgErr').textContent = '';
+  const editing = !!c.configured;
+  document.getElementById('spCfgCancel').classList.toggle('hidden', !editing);
+  document.getElementById('spCfgRemove').classList.toggle('hidden', !(c.url || c.key_hint));
+}
+function spCfgShow(on){
+  const box = document.getElementById('spSetup');
+  if (on) { spCfgFill(spInfo.connection); box.classList.remove('hidden'); box.scrollIntoView({ behavior:'smooth', block:'start' }); document.getElementById('spCfgUrl').focus(); }
+  else box.classList.add('hidden');
+}
+async function spCfgSave(){
+  const err = document.getElementById('spCfgErr'); err.textContent = '';
+  const url = document.getElementById('spCfgUrl').value.trim(), key = document.getElementById('spCfgKey').value.trim();
+  if (!url) { err.textContent = 'آدرس سامانهٔ فاکتور را وارد کنید'; return; }
+  if (!key && !(spInfo.connection && spInfo.connection.key_hint)) { err.textContent = 'کلید را وارد کنید'; return; }
+  const btn = document.getElementById('spCfgSave'); btn.disabled = true; btn.textContent = 'در حال آزمایش…';
+  try {
+    const r = await api('/support/config', { method:'PUT', body:{ url, key } });
+    const n = r.sync && r.sync.sent ? ` و ${Number(r.sync.sent).toLocaleString('fa-IR')} تیکتِ منتظر ارسال شد` : '';
+    toast('اتصال برقرار و ذخیره شد' + n);
+    document.getElementById('spCfgKey').value = '';
+    spLoad();
+  } catch(e){ err.textContent = e.message; }
+  finally { btn.disabled = false; btn.textContent = 'آزمایش و ذخیره'; }
+}
+async function spCfgRemove(){
+  if (!confirm('اتصال به پشتیبانی قطع شود؟ تیکت‌های جدید تا تنظیمِ دوباره همین‌جا می‌مانند.')) return;
+  try { await api('/support/config', { method:'DELETE' }); toast('اتصال قطع شد', 'warn'); spLoad(); }
+  catch(e){ document.getElementById('spCfgErr').textContent = e.message; }
 }
 async function spSubmit(){
   const err = document.getElementById('spErr'); err.textContent = '';
