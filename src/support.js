@@ -10,6 +10,8 @@ import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { pool } from './db.js';
+import { baleSendMessage } from './bale.js';
+import { publicBaseUrl } from './print.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 export const APP_VERSION = (() => {
@@ -98,6 +100,39 @@ async function remote(method, p, body, cfgArg) {
   return data.data;
 }
 
+// ---- اعلانِ بله وقتی وضعیتِ تیکت در سامانهٔ فاکتور عوض می‌شود ----
+const STATUS_FA = { NEW: 'دریافت شد', IN_PROGRESS: 'در حال انجام', WAITING: 'منتظر پاسخ شما', DONE: 'انجام شد ✅', REJECTED: 'رد شد' };
+const money = (minor, cur) => minor == null ? '' : cur === 'EUR'
+  ? (minor / 100).toLocaleString('fa-IR') + ' یورو' : Number(minor).toLocaleString('fa-IR') + ' تومان';
+
+/** متنِ پیام اگر چیزِ مهمی عوض شده باشد؛ وگرنه null. (بدون دیتابیس؛ قابل تست) */
+export function changeMessage(prev, t, baseUrl = '') {
+  const statusChanged = prev.status !== t.status;
+  const coverageChanged = prev.coverage !== t.coverage && t.coverage !== 'PENDING';
+  const replyChanged = (t.reply || '') !== (prev.reply || '') && !!t.reply;
+  const invoiceChanged = !!t.invoice_number && t.invoice_number !== prev.invoice_number;
+  if (!statusChanged && !coverageChanged && !replyChanged && !invoiceChanged) return null;
+  const lines = [`🎫 تیکت ${t.ticket_number || prev.remote_number || ''}: «${prev.title}»`];
+  lines.push(`وضعیت: ${STATUS_FA[t.status] || t.status}`);
+  if (coverageChanged || invoiceChanged) {
+    if (t.coverage === 'INCLUDED') lines.push('🎁 رایگان — جزو نسخهٔ شماست');
+    if (t.coverage === 'BILLABLE') lines.push(`💳 هزینه: ${money(t.price_minor, t.currency)}` + (t.invoice_number ? ` · فاکتور ${t.invoice_number}` : ' · فاکتور به‌زودی ارسال می‌شود'));
+  }
+  if (replyChanged) lines.push('', '💬 پاسخ پشتیبانی:', t.reply.length > 1500 ? t.reply.slice(0, 1500) + '…' : t.reply);
+  if (baseUrl) lines.push('', `🔗 ${baseUrl}/support`);
+  return lines.join('\n');
+}
+
+/** به ثبت‌کنندهٔ تیکت و همهٔ مدیرها (هر کدام که بله‌شان وصل است)، هر نفر یک بار. */
+async function notifyTicketChange(createdBy, text) {
+  const [rows] = await pool.query(
+    `SELECT DISTINCT u.bale_user_id FROM users u JOIN roles r ON r.id = u.role_id
+      WHERE u.bale_user_id IS NOT NULL AND u.is_active = 1 AND u.deleted_at IS NULL AND (u.id = ? OR r.name = 'admin')`,
+    [createdBy || 0]);
+  for (const r of rows) await baleSendMessage(r.bale_user_id, text);
+  return rows.length;
+}
+
 // پاسخِ سامانهٔ فاکتور → ستون‌های جدولِ محلی
 async function applyRemote(id, t) {
   await pool.query(
@@ -147,10 +182,13 @@ export async function pullUpdates({ full = false } = {}) {
   for (const t of list) {
     const id = Number(t.external_ref);
     if (!Number.isInteger(id)) continue;
-    const [r] = await pool.query('SELECT id FROM support_tickets WHERE id = ?', [id]);
+    const [r] = await pool.query(
+      'SELECT id, title, created_by, remote_number, status, coverage, price_minor, invoice_number, reply FROM support_tickets WHERE id = ?', [id]);
     if (!r.length) continue;
     await applyRemote(id, t);
     updated++;
+    const msg = changeMessage(r[0], t, await publicBaseUrl().catch(() => ''));
+    if (msg) await notifyTicketChange(r[0].created_by, msg).catch((e) => console.error('support notify:', e.message));
   }
   return { updated };
 }
