@@ -11,6 +11,7 @@ import { pool } from './db.js';
 import { baleSendDocument, baleSendMessage } from './bale.js';
 import { toJalaliDate, currentJalaliMonth } from './util.js';
 import { printTick } from './print.js';
+import { syncSupport } from './support.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const BACKUP_DIR = path.join(__dirname, '../backups');
@@ -156,6 +157,8 @@ export function startCron() {
   cron.schedule('0 2 * * *', runBackup);
   // هر روز ساعت ۰۷:۰۰ گزارش روزانه
   cron.schedule('0 7 * * *', runDailyReport);
+  // هر ۱۰ دقیقه: ارسالِ تیکت‌های معوق و دریافتِ وضعیتِ تیکت‌ها از سامانهٔ فاکتور
+  cron.schedule('*/10 * * * *', () => syncSupport().catch((e) => console.error('support sync:', e.message)));
   // چاپ خودکار بارنامه لغو شد؛ راننده هنگام بارگیری همه را دستی چاپ می‌کند.
   console.log('⏰ کرون فعال شد: گزارش شبانه ۰۰:۰۰، بک‌آپ ۰۲:۰۰، گزارش ۰۷:۰۰');
 }

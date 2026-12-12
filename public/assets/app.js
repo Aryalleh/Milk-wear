@@ -81,10 +81,13 @@ const NAV = [
   { key:'reports', label:'گزارش‌ها', icon:'fa-chart-pie', href:'/reports' },
   { key:'dayclose', label:'بستن روز', icon:'fa-calendar-check', href:'/dayclose', admin:true },
   { key:'settings', label:'تنظیمات', icon:'fa-gear', href:'/settings', admin:true },
+  { key:'support', label:'پشتیبانی', icon:'fa-life-ring', href:'/support' },
 ];
+// صفحاتی که همهٔ کارمندان (فارغ از دسترسیِ نقش) می‌بینند
+const ALWAYS_PAGES = ['support'];
 function allowedPages(u){
   if (u && u.role === 'admin') return NAV.map(n=>n.key);
-  if (u && Array.isArray(u.pages)) return u.pages;
+  if (u && Array.isArray(u.pages)) return [...u.pages.filter(p=>!ALWAYS_PAGES.includes(p)), ...ALWAYS_PAGES];
   // پیش‌فرضِ سازگاری: همه جز تنظیمات
   return NAV.map(n=>n.key).filter(k=>k!=='settings');
 }
@@ -110,7 +113,8 @@ function mountChrome(active, title){
   const mtop = document.createElement('header');
   mtop.className = 'md:hidden sticky top-0 z-40 bg-white/85 backdrop-blur-md border-b border-slate-100 p-4 flex items-center justify-between';
   mtop.innerHTML = `<div class="flex items-center gap-2"><div class="w-9 h-9 rounded-xl bg-dairy-dark text-white flex items-center justify-center"><i class="fa-solid fa-cow"></i></div><h1 class="text-base font-black text-slate-800">${title||'MilkWear'}</h1></div>
-    <button onclick="logout()" class="w-10 h-10 rounded-xl bg-slate-100 flex items-center justify-center text-slate-500"><i class="fa-solid fa-right-from-bracket"></i></button>`;
+    <div class="flex items-center gap-2"><a href="/support" title="پشتیبانی" class="w-10 h-10 rounded-xl ${active==='support'?'bg-dairy-dark text-white':'bg-slate-100 text-slate-500'} flex items-center justify-center"><i class="fa-solid fa-life-ring"></i></a>
+    <button onclick="logout()" class="w-10 h-10 rounded-xl bg-slate-100 flex items-center justify-center text-slate-500"><i class="fa-solid fa-right-from-bracket"></i></button></div>`;
 
   // ناوبری پایین موبایل
   const bottom = document.createElement('nav');

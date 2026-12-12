@@ -34,6 +34,7 @@ import submissionsRoutes from './routes/submissions.js';
 import agentRoutes from './routes/agent.js';
 import printRoutes from './routes/print.js';
 import systemRoutes from './routes/system.js';
+import supportRoutes from './routes/support.js';
 import { auditLogger } from './audit.js';
 import { getCurrency } from './currency.js';
 
@@ -132,6 +133,7 @@ app.get('/dayclose', pub('dayclose.html'));
 app.get('/orders', pub('orders.html'));
 app.get('/store', (req, res) => res.redirect('/orders'));   // فروشگاه در سفارش‌ها ادغام شد
 app.get('/panel', pub('panel.html'));
+app.get('/support', pub('support.html'));
 
 app.use('/api/public', publicRoutes);   // بدون احراز هویت (نمایش فاکتور با توکن برای QR)
 app.use('/api/agent', agentRoutes);      // پرینت‌ایجنت (احراز با توکن ایجنت، نه سشن)
@@ -164,6 +166,7 @@ app.use('/api/expenses', staffRequired, expensesRoutes);
 app.use('/api/packagings', staffRequired, packagingsRoutes);
 app.use('/api/submissions', staffRequired, submissionsRoutes);
 app.use('/api/print', staffRequired, printRoutes);
+app.use('/api/support', staffRequired, supportRoutes);   // تیکت پشتیبانی → سامانهٔ فاکتور
 
 // هندلر خطای مرکزی
 app.use((err, req, res, next) => {
