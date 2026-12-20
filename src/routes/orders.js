@@ -159,6 +159,19 @@ router.get('/:id', wrap(async (req, res) => {
 //  paid_amount: مبلغ پرداخت‌شده هنگام ثبت (نقد/کارت) — می‌تواند کمتر/بیشتر/صفر باشد
 
 // پیش‌محاسبهٔ دقیقِ جمع فاکتور (شبیه‌سازی FIFO ظرف، بدون ثبت) — برای نمایش زندهٔ «جمع فاکتور»
+// تخفیفِ فاکتور: درصدی (discount_pct، ۰ تا ۱۰۰) یا مبلغی (discount_amount، ریال). هرگز بیشتر از جمعِ فاکتور نمی‌شود.
+//  fallback: تخفیفِ فعلیِ سفارش (هنگامِ ویرایش وقتی تخفیف فرستاده نشده) — درصد روی جمعِ جدید اعمال می‌شود.
+function resolveDiscount(subtotal, body = {}, fallback = null) {
+  let pct = body.discount_pct, amt = body.discount_amount;
+  if (pct == null && amt == null && fallback) { pct = fallback.discount_pct; amt = fallback.discount_amount; }
+  pct = pct === '' || pct == null ? null : Number(pct);
+  if (pct != null && (!(pct >= 0) || pct > 100)) throw new AppError(400, 'درصدِ تخفیف باید بین ۰ تا ۱۰۰ باشد');
+  let discount = pct != null ? Math.round(subtotal * pct / 100) : Math.round(Number(amt || 0));
+  if (!(discount >= 0)) throw new AppError(400, 'مبلغِ تخفیف نامعتبر است');
+  discount = Math.min(discount, Math.max(0, subtotal));
+  return { discount, pct: pct != null && discount > 0 ? pct : null };
+}
+
 router.post('/quote', wrap(async (req, res) => {
   if (req.user.kind !== 'staff') throw new AppError(403, 'دسترسی مجاز نیست');
   const { items = [], no_packaging } = req.body;
@@ -185,7 +198,9 @@ router.post('/quote', wrap(async (req, res) => {
       packaging += Math.round(cost * (1 + marginPct / 100));
     }
   }
-  res.json({ goods_total: goods, packaging_cost: packaging, grand_total: goods + packaging, margin_pct: marginPct });
+  const { discount, pct } = resolveDiscount(goods + packaging, req.body);
+  res.json({ goods_total: goods, packaging_cost: packaging, subtotal: goods + packaging, discount, discount_pct: pct,
+             grand_total: goods + packaging - discount, margin_pct: marginPct });
 }));
 
 // تاریخِ سفارش: امروز (پیش‌فرض) یا یکی از روزهای قبل که «بسته» نشده. آینده مجاز نیست.
@@ -291,8 +306,9 @@ router.post('/', wrap(async (req, res) => {
           [warehouse_id, ln.prod.id, -ln.quantity]);
       }
     }
-    // جمع کل شامل هزینهٔ ظرف
-    const grandTotal = total + packagingTotal;
+    // جمع کل = کالا + هزینهٔ ظرف − تخفیف
+    const { discount, pct: discountPct } = resolveDiscount(total + packagingTotal, req.body);
+    const grandTotal = total + packagingTotal - discount;
     // «پرداخت فاکتور» دقیقاً برابرِ جمعِ نهایی (با ظرف) → مشتری بدهکارِ ظرف نمی‌شود
     // «تسویهٔ کامل» = جمع فاکتور + بدهیِ قبلی (اگر طلب داشته باشد، از آن کم می‌شود)
     // مبلغِ دلخواه می‌تواند از جمعِ فاکتور بیشتر باشد؛ اضافه از بدهیِ قبلی کم می‌شود
@@ -302,14 +318,15 @@ router.post('/', wrap(async (req, res) => {
       const [[ab]] = await conn.query('SELECT current_balance FROM account_balances WHERE person_id=?', [person_id]);
       finalPaid = Math.max(0, grandTotal - Number(ab?.current_balance || 0));   // مانده منفی = بدهی
     }
-    if (packagingTotal > 0 || finalPaid !== paid)
-      await conn.query('UPDATE orders SET total_amount=?, paid_amount=? WHERE id=?', [grandTotal, finalPaid, orderId]);
+    if (packagingTotal > 0 || finalPaid !== paid || discount > 0)
+      await conn.query('UPDATE orders SET total_amount=?, paid_amount=?, discount_amount=?, discount_pct=? WHERE id=?',
+        [grandTotal, finalPaid, discount, discountPct, orderId]);
 
     const hasFeed = lines.some((l) => l.prod.category_id === 2);
     await postTransaction(conn, {
       personId: person_id, txType: hasFeed ? 'FEED_SALE' : 'PRODUCT_SALE', amount: grandTotal,
       sourceType: 'order', sourceId: orderId,
-      description: lines.map((l) => `${l.prod.name}×${l.quantity}`).join('، ') + (packagingTotal ? ` + ظرف` : ''),
+      description: lines.map((l) => `${l.prod.name}×${l.quantity}`).join('، ') + (packagingTotal ? ` + ظرف` : '') + (discount ? ' − تخفیف' : ''),
       branchId: branch_id || null, userId: req.user?.uid, month: orderMonth, txDate: orderAt,
     });
 
@@ -337,7 +354,7 @@ router.post('/', wrap(async (req, res) => {
       [branch_id || null, receiptNo, token, person_id, orderMonth, orderId, orderAt,
        grandTotal, -grandTotal, balanceAfter, note || null, req.user?.uid || null]);
 
-    return { id: orderId, order_no: orderNo, total_amount: grandTotal, paid_amount: finalPaid,
+    return { id: orderId, order_no: orderNo, total_amount: grandTotal, paid_amount: finalPaid, discount_amount: discount,
              fulfillment_type: fulfill, status, receipt_id: rc.insertId, packaging_cost: packagingTotal };
   });
 
@@ -416,22 +433,24 @@ router.put('/:id/edit', wrap(async (req, res) => {
         await conn.query('UPDATE stock_balances SET quantity=quantity-? WHERE warehouse_id=? AND product_id=?', [ln.qty, warehouseId, ln.prod.id]);
       }
     }
-    const grandTotal = total + packagingTotal;
-    await conn.query('UPDATE orders SET total_amount=?, destination=COALESCE(?,destination), note=COALESCE(?,note) WHERE id=?',
-      [grandTotal, destination ?? null, note ?? null, order.id]);
+    // تخفیف: اگر فرستاده نشده، تخفیفِ فعلیِ سفارش حفظ می‌شود (درصد روی جمعِ جدید)
+    const { discount, pct: discountPct } = resolveDiscount(total + packagingTotal, req.body, order);
+    const grandTotal = total + packagingTotal - discount;
+    await conn.query('UPDATE orders SET total_amount=?, discount_amount=?, discount_pct=?, destination=COALESCE(?,destination), note=COALESCE(?,note) WHERE id=?',
+      [grandTotal, discount, discountPct, destination ?? null, note ?? null, order.id]);
 
     const hasFeed = lines.some((l) => l.prod.category_id === 2);
     await postTransaction(conn, {
       personId: order.person_id, txType: hasFeed ? 'FEED_SALE' : 'PRODUCT_SALE', amount: grandTotal,
       sourceType: 'order', sourceId: order.id,
-      description: 'ویرایش: ' + lines.map((l) => `${l.prod.name}×${l.qty}`).join('، ') + (packagingTotal ? ' + ظرف' : ''),
+      description: 'ویرایش: ' + lines.map((l) => `${l.prod.name}×${l.qty}`).join('، ') + (packagingTotal ? ' + ظرف' : '') + (discount ? ' − تخفیف' : ''),
       // فروشِ ویرایش‌شده در همان روزِ سفارش می‌ماند (برای سفارش‌های ثبت‌شده برای روزهای قبل هم درست است)
       branchId, userId: req.user?.uid, month: currentJalaliMonth(new Date(order.ordered_at)), txDate: order.ordered_at,
     });
     const balanceAfter = await recomputeBalance(conn, order.person_id);
     await conn.query('UPDATE receipts SET purchase_amount=?, net_amount=?, balance_after=? WHERE order_id=?',
       [grandTotal, -grandTotal, balanceAfter, order.id]);
-    return { ok: true, total_amount: grandTotal, packaging_cost: packagingTotal, balance: balanceAfter };
+    return { ok: true, total_amount: grandTotal, packaging_cost: packagingTotal, discount_amount: discount, balance: balanceAfter };
   });
   res.json(out);
 }));

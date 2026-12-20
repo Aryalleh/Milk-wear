@@ -48,7 +48,9 @@
   // قابلِ فراخوانیِ دوباره: پیش‌نمایشِ روی دستگاه همین صفحه را باز نگه می‌دارد و فقط سندِ تازه را نشان می‌دهد
   window.mwShow=async(newId)=>{ if(newId!=null) id=String(newId); const card=document.getElementById('card');
     try{ const r=await fetch('/api/orders/'+id,{credentials:'same-origin'}); if(!r.ok) throw new Error('عدم دسترسی به بارنامه'); const d=await r.json(); const o=d.order;
-      const rows=(d.items||[]).map(i=>itemHTML(i.product_name, `${fmt(i.quantity)} ${i.unit||''} × ${money(i.unit_price)}`, money(i.amount))).join('');
+      const disc=Number(o.discount_amount||0), dpct=o.discount_pct!=null?Number(o.discount_pct):null;
+      const rows=(d.items||[]).map(i=>itemHTML(i.product_name, `${fmt(i.quantity)} ${i.unit||''} × ${money(i.unit_price)}`, money(i.amount))).join('')
+        + (disc?itemHTML('تخفیف'+(dpct?(' ('+fmt(dpct)+'٪)'):''), 'از جمعِ بارنامه کم می‌شود', '−'+money(disc), 'text-green-700'):'');
       // برچسبِ مانده: منفی=بدهکار (به ما بدهکار است)، مثبت=بستانکار، صفر=تسویه
       const balLbl=(b)=>{ b=Number(b||0); return b<0?`${money(-b)} <span class="text-[10px]">بدهکار</span>`:(b>0?`${money(b)} <span class="text-[10px]">بستانکار</span>`:'تسویه'); };
       // وضعیت حساب به‌صورت محاسبهٔ مرحله‌به‌مرحله (بدهی مثبت، طلب منفی) — مثلِ فاکتور

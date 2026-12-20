@@ -110,6 +110,19 @@
 
     <!-- پرداخت -->
     <div class="mt-4 bg-gray-50 rounded-xl p-3">
+      <!-- تخفیف فاکتور: مبلغ یا درصد -->
+      <div class="flex items-center gap-2 mb-2">
+        <label for="discVal" class="text-sm font-bold text-gray-700 shrink-0">تخفیف</label>
+        <input id="discVal" type="number" inputmode="decimal" min="0" placeholder="۰" class="input-skeu rounded-lg px-3 py-2 w-28 font-bold" oninput="calc()">
+        <div class="flex rounded-lg border border-gray-200 overflow-hidden text-xs font-bold">
+          <button type="button" data-dm="amt" onclick="setDiscMode('amt')" class="dmbtn px-3 py-2">مبلغ (ریال)</button>
+          <button type="button" data-dm="pct" onclick="setDiscMode('pct')" class="dmbtn px-3 py-2">٪</button>
+        </div>
+      </div>
+      <div id="discLines" class="hidden text-xs text-gray-500 space-y-0.5 mb-1">
+        <div class="flex justify-between"><span>جمع کالا</span><span id="subTotal"></span></div>
+        <div class="flex justify-between"><span>تخفیف</span><span id="discShow" class="text-green-700 font-bold"></span></div>
+      </div>
       <div class="flex justify-between items-center"><span class="text-sm font-bold text-gray-700">جمع فاکتور</span><span class="text-lg font-black text-green-700"><span id="cartTotal">۰</span> ریال</span></div>
       <p id="pkgHint" class="text-[11px] text-amber-700 mb-1"></p>
       <div id="prevBox" class="hidden text-sm space-y-1 mb-2">
@@ -371,7 +384,7 @@ function openCreate(){ cust=null; ff='delivery'; editId=null; window._payFull=fa
   setFF(canDeliver?'delivery':'pickup'); calc(); document.getElementById('createModal').classList.remove('hidden');  setTimeout(payPreview,0); 
   // پیش‌فرضِ تاریخ: روزی که در لیست انتخاب شده (اگر یک روزِ گذشته/امروز است)، وگرنه امروز
   document.getElementById('odBox').classList.remove('hidden');
-  setOrderDay(isSingle() && sel.from<=todayISO() ? sel.from : todayISO()); }
+  setOrderDay(isSingle() && sel.from<=todayISO() ? sel.from : todayISO());  resetDisc(); }
 // ----- تاریخ سفارش -----
 function setOrderDay(iso){ document.getElementById('odG').value=iso; document.getElementById('odJ').value=jInput(iso); odChanged(); }
 function odChanged(){ const iso=document.getElementById('odG').value||todayISO(), h=document.getElementById('odHint');
@@ -428,22 +441,35 @@ async function editOrder(id){ const d=await api('/orders/'+id); const o=d.order;
   cust={id:d.person.id,name:d.person.fullname,code:d.person.person_code};
   const chip=document.getElementById('custChip'); chip.innerHTML=`<i class="fa-solid fa-user"></i> ${d.person.fullname} (${d.person.person_code})`; chip.classList.remove('hidden');
   document.getElementById('dest').value=o.destination||''; document.getElementById('noPack').checked=!!o.no_packaging;
+  if(o.discount_pct!=null && Number(o.discount_amount)>0){ setDiscMode('pct'); document.getElementById('discVal').value=Number(o.discount_pct); }
+  else { setDiscMode('amt'); document.getElementById('discVal').value=Number(o.discount_amount)>0?fromRial(o.discount_amount):''; }
   document.getElementById('cart').innerHTML=''; (d.items||[]).forEach(i=>addRow({product_id:i.product_id,quantity:Number(i.quantity),unit_price:Number(i.unit_price)})); if(!d.items.length) addRow();
   calc(); }
 function readCart(){ return [...document.getElementById('cart').children].map(r=>({product_id:Number(r.querySelector('.c-prod').value),quantity:Number(r.querySelector('.c-qty').value),unit_price:r.querySelector('.c-price').value===''?null:toRial(r.querySelector('.c-price').value)})).filter(x=>x.product_id&&x.quantity>0); }
+// ----- تخفیف فاکتور -----
+let _discMode='amt';
+function setDiscMode(m){ _discMode=m; document.querySelectorAll('.dmbtn').forEach(b=>b.className='dmbtn px-3 py-2 '+(b.dataset.dm===m?'bg-dairy-dark text-white':'bg-white text-gray-600'));
+  const v=document.getElementById('discVal'); v.max = m==='pct' ? 100 : ''; v.placeholder = m==='pct' ? '٪' : '۰'; calc(); }
+function discBody(){ const raw=document.getElementById('discVal').value; if(raw===''||Number(raw)<=0) return { discount_amount:0, discount_pct:null };
+  return _discMode==='pct' ? { discount_pct:Math.min(100,Number(raw)) } : { discount_amount:toRial(raw) }; }
+function discOf(sub){ const b=discBody(); const d=b.discount_pct!=null?Math.round(sub*b.discount_pct/100):Number(b.discount_amount||0); return Math.min(Math.max(0,d), Math.max(0,sub)); }
+function showDisc(sub, d){ document.getElementById('discLines').classList.toggle('hidden', !(d>0));
+  document.getElementById('subTotal').textContent=money(sub); document.getElementById('discShow').textContent='−'+money(d)+(_discMode==='pct'&&d>0?(' ('+fmt(discBody().discount_pct)+'٪)'):''); }
+function resetDisc(){ document.getElementById('discVal').value=''; setDiscMode('amt'); }
 let _quoteTimer=null;
 function calc(){
   // نمایشِ فوریِ جمع کالا؛ سپس جمع دقیق (با ظرف) از سرور
   const goods=[...document.getElementById('cart').children].reduce((s,r)=>{const p=toRial(r.querySelector('.c-price').value)||0,q=Number(r.querySelector('.c-qty').value)||0;return s+Math.round(p*q);},0);
-  const el=document.getElementById('cartTotal'); el.textContent=money(goods); el.dataset.raw=goods; el.dataset.pkg=0; payPreview();
+  const d=discOf(goods); showDisc(goods,d);
+  const el=document.getElementById('cartTotal'); el.textContent=money(goods-d); el.dataset.raw=goods-d; el.dataset.pkg=0; payPreview();
   clearTimeout(_quoteTimer); _quoteTimer=setTimeout(quoteNow, 350);
 }
 async function quoteNow(){
   const items=readCart(); const el=document.getElementById('cartTotal'); const h=document.getElementById('pkgHint');
   if(!items.length){ if(h) h.textContent=''; return; }
   try{
-    const q=await api('/orders/quote',{method:'POST',body:{items,no_packaging:document.getElementById('noPack').checked}});
-    el.textContent=money(q.grand_total); el.dataset.raw=q.grand_total; el.dataset.pkg=q.packaging_cost;
+    const q=await api('/orders/quote',{method:'POST',body:{items,no_packaging:document.getElementById('noPack').checked,...discBody()}});
+    el.textContent=money(q.grand_total); el.dataset.raw=q.grand_total; el.dataset.pkg=q.packaging_cost; showDisc(q.subtotal, q.discount);
     if(h) h.textContent = q.packaging_cost>0?`شامل هزینهٔ ظرف: ${money(q.packaging_cost)} ریال (سود ${fmt(q.margin_pct)}٪)`:'';
     if(window._payFull) document.getElementById('paidAmount').value=fromRial(q.grand_total);
     payPreview();
@@ -453,9 +479,9 @@ function payFullBtn(){ window._payFull=true; window._payMode=null; quoteNow().th
 async function submitOrder(allowNeg){ const errEl=document.getElementById('createErr'); errEl.textContent='';
   if(!cust){ errEl.textContent='طرف حساب را انتخاب کنید'; return; }
   const items=readCart(); if(!items.length){ errEl.textContent='حداقل یک قلم کالا لازم است'; return; }
-  const body={person_id:cust.id, branch_id:branchId, warehouse_id:warehouse, fulfillment_type:ff, destination:ff==='delivery'?(document.getElementById('dest').value||null):null, items, paid_amount:toRial(document.getElementById('paidAmount').value||0), paid_full:!!window._payFull, pay_mode:window._payMode||null, order_date:orderDayForSubmit(), payment_method:'cash', print:document.getElementById('doPrint').checked, allow_negative:!!allowNeg, no_packaging:document.getElementById('noPack').checked};
+  const body={person_id:cust.id, branch_id:branchId, warehouse_id:warehouse, fulfillment_type:ff, destination:ff==='delivery'?(document.getElementById('dest').value||null):null, items, paid_amount:toRial(document.getElementById('paidAmount').value||0), paid_full:!!window._payFull, pay_mode:window._payMode||null, order_date:orderDayForSubmit(), ...discBody(), payment_method:'cash', print:document.getElementById('doPrint').checked, allow_negative:!!allowNeg, no_packaging:document.getElementById('noPack').checked};
   try{
-    if(editId){ const r=await api('/orders/'+editId+'/edit',{method:'PUT',body:{items,destination:document.getElementById('dest').value||null,allow_negative:!!allowNeg,no_packaging:document.getElementById('noPack').checked}}); closeCreate();
+    if(editId){ const r=await api('/orders/'+editId+'/edit',{method:'PUT',body:{items,destination:document.getElementById('dest').value||null,allow_negative:!!allowNeg,no_packaging:document.getElementById('noPack').checked,...discBody()}}); closeCreate();
       let msg='سفارش ویرایش شد'; const b=Number(r&&r.balance);
       if(b>0) msg+=` · اعتبار برای دفعهٔ بعد: ${money(b)}`; else if(b<0) msg+=` · بدهیِ دفعهٔ بعد: ${money(-b)}`;
       toast(msg); load(); return; }

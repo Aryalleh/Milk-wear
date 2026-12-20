@@ -54,6 +54,14 @@ async function qrUrl(token) {
 }
 
 // ---------- عکس‌برداری اسناد ----------
+// ردیفِ «تخفیف» در اقلامِ چاپ (برای رسمِ سبکِ ایجنتِ فعلی، بدون تغییرِ ایجنت) — مبلغِ منفی
+function discountRow(o) {
+  const d = Number(o?.discount_amount || 0);
+  if (!d) return [];
+  const pct = o.discount_pct != null ? Number(o.discount_pct) : null;
+  return [{ name: 'تخفیف' + (pct ? ` (${pct.toLocaleString('fa-IR')}٪)` : ''), qty: 1, unit: '', price: -d, amount: -d }];
+}
+
 export async function buildWaybillPayload(orderId) {
   const [[order]] = await pool.query('SELECT * FROM orders WHERE id = ? AND deleted_at IS NULL', [orderId]);
   if (!order) return null;
@@ -89,7 +97,8 @@ export async function buildWaybillPayload(orderId) {
       items: items.map((i) => ({
         name: i.product_name, qty: Number(i.quantity), unit: i.unit || '',
         price: Number(i.unit_price), amount: Number(i.amount),
-      })),
+      })).concat(discountRow(order)),
+      discount: Number(order.discount_amount || 0),
       total: Number(order.total_amount),
       balance_before: balanceBefore,
       balance_after: balanceAfter,
@@ -120,6 +129,8 @@ export async function buildReceiptPayload(receiptId) {
          FROM order_items oi JOIN products p ON p.id = oi.product_id
          LEFT JOIN units u ON u.id = p.unit_id WHERE oi.order_id = ?`, [rc.order_id]);
     items = rows.map((i) => ({ name: i.product_name, qty: Number(i.quantity), unit: i.unit || '', price: Number(i.unit_price), amount: Number(i.amount) }));
+    const [[od]] = await pool.query('SELECT discount_amount, discount_pct FROM orders WHERE id = ?', [rc.order_id]).catch(() => [[null]]);
+    if (od) items = items.concat(discountRow(od));
   }
   return {
     branch_id: rc.branch_id,

@@ -176,8 +176,13 @@ export async function buildReceiptView(rc) {
     items = rows;
   }
   const packaging_total = items.reduce((s, i) => s + Number(i.packaging_cost || 0), 0);
+  let discount = 0, discount_pct = null;
+  if (rc.order_id) {
+    const [[o]] = await pool.query('SELECT discount_amount, discount_pct FROM orders WHERE id = ?', [rc.order_id]).catch(() => [[null]]);
+    discount = Number(o?.discount_amount || 0); discount_pct = o?.discount_pct != null ? Number(o.discount_pct) : null;
+  }
   const account = await receiptAccount(rc);
-  return { receipt: { ...rc, issued_at_jalali: toJalaliDateTime(rc.issued_at) }, person, branch, milk, items, packaging_total, account };
+  return { receipt: { ...rc, issued_at_jalali: toJalaliDateTime(rc.issued_at) }, person, branch, milk, items, packaging_total, discount, discount_pct, account };
 }
 
 // دریافت کامل یک فاکتور برای نمایش/پرینت (کارمند یا صاحب)

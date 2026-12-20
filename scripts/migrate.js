@@ -24,6 +24,9 @@ const COLUMNS = [
   ['receipts', 'payment_id', 'ADD COLUMN payment_id BIGINT NULL AFTER order_id'],
   ['receipts', 'voided_at', 'ADD COLUMN voided_at TIMESTAMP NULL DEFAULT NULL AFTER notified_at'],
   ['receipts', 'voided_by', 'ADD COLUMN voided_by BIGINT NULL AFTER voided_at'],
+  // 023 — تخفیفِ فاکتور (مبلغ، و درصد اگر درصدی وارد شده)
+  ['orders', 'discount_amount', 'ADD COLUMN discount_amount DECIMAL(18,0) NOT NULL DEFAULT 0 AFTER total_amount'],
+  ['orders', 'discount_pct', 'ADD COLUMN discount_pct DECIMAL(5,2) NULL AFTER discount_amount'],
   // 022 — تصویرِ چاپیِ ساخته‌شده روی دستگاهِ کاربر (به‌جای رندرِ کرومِ سرور)
   ['print_jobs', 'client_png', 'ADD COLUMN client_png MEDIUMBLOB NULL'],
   // 021 — حذف کاربر (نرم)
