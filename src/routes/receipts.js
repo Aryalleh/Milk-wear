@@ -8,7 +8,7 @@ import { pool, withTx } from '../db.js';
 import { postTransaction, resolveMilkPrice, recomputeBalance, nextOrderNo, voidTransactionsBySource } from '../ledger.js';
 import { assertDayOpen, recordDay } from '../dayclose.js';
 import { notifyReceipt } from '../bale.js';
-import { enqueueReceipt } from '../print.js';
+import { enqueueReceipt, docPrefs } from '../print.js';
 import { AppError, wrap, currentJalaliMonth, toJalaliDate, toJalaliDateTime } from '../util.js';
 
 const router = Router();
@@ -182,7 +182,7 @@ export async function buildReceiptView(rc) {
     discount = Number(o?.discount_amount || 0); discount_pct = o?.discount_pct != null ? Number(o.discount_pct) : null;
   }
   const account = await receiptAccount(rc);
-  return { receipt: { ...rc, issued_at_jalali: toJalaliDateTime(rc.issued_at) }, person, branch, milk, items, packaging_total, discount, discount_pct, account };
+  return { receipt: { ...rc, issued_at_jalali: toJalaliDateTime(rc.issued_at) }, person, branch, milk, items, packaging_total, discount, discount_pct, account, prefs: await docPrefs('receipt') };
 }
 
 // دریافت کامل یک فاکتور برای نمایش/پرینت (کارمند یا صاحب)

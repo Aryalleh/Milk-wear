@@ -5,6 +5,7 @@
 import { Router } from 'express';
 import { pool } from '../db.js';
 import { requireRole } from '../auth.js';
+import { setSetting } from '../print.js';
 import { AppError, wrap } from '../util.js';
 import { clearCurrencyCache } from '../currency.js';
 
@@ -32,10 +33,7 @@ router.put('/:key', requireRole('admin'), wrap(async (req, res) => {
     if (value && !/^https?:\/\/[^\s/]+(\/[^\s]*)?$/i.test(value))
       throw new AppError(400, 'آدرس باید با http:// یا https:// شروع شود، مثل https://milk.example.com');
   }
-  await pool.query(
-    `INSERT INTO settings (scope, scope_id, \`key\`, value_json) VALUES ('global', NULL, ?, ?)
-     ON DUPLICATE KEY UPDATE value_json = VALUES(value_json)`,
-    [req.params.key, JSON.stringify(value)]);
+  await setSetting(req.params.key, value);
   if (req.params.key === 'currency') clearCurrencyCache();
   res.json({ ok: true });
 }));

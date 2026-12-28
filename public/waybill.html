@@ -79,16 +79,16 @@
         </div>
         <div class="space-y-3 border-b border-dashed border-slate-200 pb-6 mb-6 text-sm">
           <div class="flex justify-between"><span class="text-slate-400">تاریخ:</span><span class="font-bold text-slate-800">${o.ordered_at_jalali||'—'}</span></div>
-          <div class="flex justify-between"><span class="text-slate-400">تحویل‌گیرنده:</span><span class="font-bold text-slate-800">${d.person.fullname} (${d.person.person_code})</span></div>
+          <div class="flex justify-between"><span class="text-slate-400">تحویل‌گیرنده:</span><span class="font-bold text-slate-800">${d.person.fullname}${d.prefs.show_code?` (${d.person.person_code})`:''}</span></div>
           <div class="flex justify-between"><span class="text-slate-400">تلفن:</span><span class="font-bold text-slate-800" dir="ltr">${d.person.mobile||'—'}</span></div>
           <div class="flex justify-between"><span class="text-slate-400">مقصد تحویل:</span><span class="font-bold text-slate-800 text-left max-w-[60%]">${o.destination||d.person.address||'—'}</span></div>
           <div class="flex justify-between"><span class="text-slate-400">شماره سفارش:</span><span class="font-bold text-slate-800">${o.order_no}</span></div>
         </div>
         <div class="space-y-4 mb-6">${rows||'<p class="text-center text-slate-400 text-sm">قلمی ثبت نشده</p>'}</div>
         ${acctBox(d.account, o)}
-        <div class="mt-8 text-center"><canvas id="qr" class="mx-auto"></canvas><p id="qrLink" class="text-[10px] text-slate-400 mt-2 font-bold tracking-widest">${d.receipt?'اسکن برای مشاهدهٔ فاکتور · MILKWEAR':'فاکتوری ثبت نشده'}</p></div>`;
+        ${d.prefs.show_qr?`<div class="mt-8 text-center"><canvas id="qr" class="mx-auto"></canvas><p id="qrLink" class="text-[10px] text-slate-400 mt-2 font-bold tracking-widest">${d.receipt?'اسکن برای مشاهدهٔ فاکتور · MILKWEAR':'فاکتوری ثبت نشده'}</p></div>`:''}`;
       // QRِ بارنامه به فاکتورِ همین سفارش اشاره می‌کند
-      if(d.receipt&&d.receipt.public_token){ const QR_BASE=await once('/api/public/base-url','base_url'); const qrUrl=(QR_BASE||location.origin)+'/r/'+d.receipt.public_token;
+      if(d.prefs.show_qr&&d.receipt&&d.receipt.public_token){ const QR_BASE=await once('/api/public/base-url','base_url'); const qrUrl=(QR_BASE||location.origin)+'/r/'+d.receipt.public_token;
         try{ if(window.QRious){ new QRious({ element:document.getElementById('qr'), value:qrUrl, size:120, foreground:'#000000', background:'#ffffff', level:'M' }); } else { document.getElementById('qrLink').textContent=qrUrl; } }
         catch(err){ document.getElementById('qrLink').textContent=qrUrl; } }
       // چاپ مستقیم: با ?print=1 خودکار پرینت می‌گیرد و پنجره بسته می‌شود

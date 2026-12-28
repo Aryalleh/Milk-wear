@@ -9,7 +9,7 @@ import { assertDayOpen, recordDay } from '../dayclose.js';
 import { enqueueReceipt, loadManifest, manifestRange } from '../print.js';
 import { canCreateDelivery } from '../access.js';
 import { consumePackaging, restorePackagingForOrder } from '../packaging.js';
-import { getSettings } from '../print.js';
+import { getSettings, docPrefs } from '../print.js';
 import { orderAccount } from '../account.js';
 
 // درصد سودِ سراسریِ ظرف‌ها (همه یکسان، قابل تنظیم)
@@ -146,7 +146,7 @@ router.get('/:id', wrap(async (req, res) => {
   let account = null;
   try { account = await orderAccount(order.id); } catch { /* بدون کادر حساب */ }
   res.json({
-    order, person, branch, items, receipt: receipt || null, account,
+    order, person, branch, items, receipt: receipt || null, account, prefs: await docPrefs('waybill'),
     balance: Number(bal?.current_balance || 0),
     // برای سازگاری: همان اعدادِ کادرِ حساب (روشِ جدید)
     balance_before: account ? account.previous : Number(bal?.current_balance || 0),

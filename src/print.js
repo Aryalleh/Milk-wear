@@ -18,6 +18,14 @@ export async function getSettings() {
   return map;
 }
 
+// گزینه‌های نمایشِ فاکتور/بارنامه («تنظیمات ← چاپ»): کدِ مشتری کنارِ نام، و QR پایینِ سند
+export async function docPrefs(kind) {
+  const s = await getSettings();
+  return kind === 'waybill'
+    ? { show_code: s.waybill_show_code !== false, show_qr: s.waybill_show_qr !== false }
+    : { show_code: s.receipt_show_code === true, show_qr: s.receipt_show_qr !== false };
+}
+
 // upsert امن (به یکتاییِ scope_id=NULL تکیه نمی‌کند)
 export async function setSetting(key, value) {
   const [r] = await pool.query(
@@ -83,6 +91,7 @@ export async function buildWaybillPayload(orderId) {
   const balanceBefore = acc ? acc.previous : cur;
   const balanceAfter = acc ? acc.after : cur;
 
+  const prefs = await docPrefs('waybill');
   return {
     branch_id: order.branch_id,
     payload: {
@@ -91,7 +100,7 @@ export async function buildWaybillPayload(orderId) {
       order_no: order.order_no,
       waybill_no: order.waybill_no || order.order_no,
       date_jalali: toJalaliDate(order.ordered_at || order.created_at),
-      receiver: person?.fullname || '', person_code: person?.person_code || '',
+      receiver: person?.fullname || '', person_code: (prefs.show_code && person?.person_code) || '',
       mobile: person?.mobile || '',
       destination: order.destination || person?.address || '',
       items: items.map((i) => ({
@@ -105,7 +114,7 @@ export async function buildWaybillPayload(orderId) {
       paid: acc ? acc.paid : 0,
       // QR بارنامه به فاکتورِ همین سفارش اشاره می‌کند
       qr_token: receipt?.public_token || null,
-      qr_url: await qrUrl(receipt?.public_token),
+      qr_url: prefs.show_qr ? await qrUrl(receipt?.public_token) : null,
     },
   };
 }
@@ -132,6 +141,7 @@ export async function buildReceiptPayload(receiptId) {
     const [[od]] = await pool.query('SELECT discount_amount, discount_pct FROM orders WHERE id = ?', [rc.order_id]).catch(() => [[null]]);
     if (od) items = items.concat(discountRow(od));
   }
+  const prefs = await docPrefs('receipt');
   return {
     branch_id: rc.branch_id,
     payload: {
@@ -139,12 +149,12 @@ export async function buildReceiptPayload(receiptId) {
       branch: { name: 'لبنیات سنتی کلاچی', phone: branch?.phone || '', address: branch?.address || '' },
       receipt_no: rc.receipt_no,
       date_jalali: toJalaliDateTime(rc.issued_at),
-      person: person?.fullname || '', person_code: person?.person_code || '', mobile: person?.mobile || '',
+      person: person?.fullname || '', person_code: (prefs.show_code && person?.person_code) || '', mobile: person?.mobile || '',
       milk, items,
       milk_amount: Number(rc.milk_amount), purchase_amount: Number(rc.purchase_amount),
       net_amount: Number(rc.net_amount), balance_after: Number(rc.balance_after),
       qr_token: rc.public_token || null,
-      qr_url: await qrUrl(rc.public_token),
+      qr_url: prefs.show_qr ? await qrUrl(rc.public_token) : null,
     },
   };
 }

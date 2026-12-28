@@ -110,7 +110,7 @@ export async function receiptHTML(p) {
     </div>
     <hr class="hr">
     <div class="row"><span class="k">تاریخ ثبت:</span><span class="v">${esc(p.date_jalali)}</span></div>
-    <div class="row"><span class="k">طرف حساب:</span><span class="v">${esc(p.person)}</span></div>
+    <div class="row"><span class="k">طرف حساب:</span><span class="v">${esc(p.person)}${p.person_code ? ` (${esc(p.person_code)})` : ''}</span></div>
     <hr class="hr">
     ${rows.join('') || '<div class="center sub">قلمی ثبت نشده</div>'}
     <div class="tot">
