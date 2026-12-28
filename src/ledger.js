@@ -164,8 +164,8 @@ export async function voidTransactionsBySource(conn, { sourceType, sourceId, use
 export async function resolveMilkPrice(conn, personId, month) {
   const [rows] = await conn.query(
     `SELECT price_per_kg FROM milk_price_history
-      WHERE year_month_jalali = ? AND (person_id = ? OR person_id IS NULL)
-      ORDER BY person_id IS NULL ASC LIMIT 1`,
+      WHERE year_month_jalali <= ? AND (person_id = ? OR person_id IS NULL)
+      ORDER BY person_id IS NULL ASC, year_month_jalali DESC, id DESC LIMIT 1`,
     [month, personId]
   );
   return rows.length ? Number(rows[0].price_per_kg) : null;

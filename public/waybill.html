@@ -58,14 +58,13 @@
         const oldD = a&&a.previous!=null ? -Number(a.previous) : -Number(d.balance_before||0);
         const invD = a ? -Number(a.effect||0) : Number(o.total_amount||0);
         const paid = a ? Number(a.paid||0) : 0;
-        const newD=oldD+invD, finD=newD-paid;
+        const finD=oldD+invD-paid;
         const A=(v)=> v===0?'۰':`${money(Math.abs(v))} <span class="text-[10px] font-bold">${CUR_FA}</span>`;
         const row=(sign,label,val,cls='')=>`<div class="flex justify-between items-center py-1.5 ${cls}"><span class="flex items-center gap-2"><span class="w-5 text-center font-black text-slate-400">${sign}</span><span class="whitespace-nowrap">${label}</span></span><span class="font-bold">${val}</span></div>`;
         return `<div class="border-2 border-slate-800 rounded-2xl p-4 text-sm">
           <h4 class="font-black text-slate-800 mb-2 text-center">وضعیت حساب (${CUR_FA})</h4>
           ${row('', oldD>=0?'بدهی گذشته':'طلب گذشته', A(oldD))}
           ${row('+','جمعِ این بارنامه', money(invD))}
-          ${row('=', `<b>${newD>=0?'بدهی جدید با این بارنامه':'طلب جدید با این بارنامه'}</b>`, A(newD), 'border-t border-slate-300 mt-1')}
           ${paid?row('−','پرداختی', `<span class="text-green-700">${money(paid)}</span>`):''}
           <div class="flex justify-between items-center mt-2 pt-2 border-t-2 border-slate-800"><span class="flex items-center gap-2"><span class="w-5 text-center font-black">=</span><span class="font-black text-base">${finD>0?'جمع کل (بدهی نهایی)':finD<0?'طلب نهایی':'حساب تسویه'}</span></span><span class="text-lg font-black ${finD>0?'text-red-600':'text-green-700'}">${A(finD)}</span></div>
         </div>`; };

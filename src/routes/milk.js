@@ -5,6 +5,7 @@ import { Router } from 'express';
 import { pool, withTx } from '../db.js';
 import { postTransaction, resolveMilkPrice, recomputeBalance, voidTransactionsBySource } from '../ledger.js';
 import { assertDayOpen, recordDay } from '../dayclose.js';
+import { requireRole } from '../auth.js';
 import { AppError, wrap, currentJalaliMonth, toJalaliDate } from '../util.js';
 
 const router = Router();
@@ -163,17 +164,21 @@ router.get('/price', wrap(async (req, res) => {
   res.json({ month, price });
 }));
 
-// ثبت/به‌روزرسانی قیمت عمومی شیر برای یک ماه
-router.post('/price', wrap(async (req, res) => {
+// ثبت/به‌روزرسانی قیمت شیر از یک ماه به بعد (تا وقتی قیمتِ تازه‌ای ثبت شود) — فقط مدیر
+router.post('/price', requireRole('admin'), wrap(async (req, res) => {
   const { year_month_jalali, price_per_kg, person_id, branch_id } = req.body;
   const month = year_month_jalali || currentJalaliMonth();
-  if (!price_per_kg) throw new AppError(400, 'قیمت لازم است');
-  await pool.query(
-    `INSERT INTO milk_price_history (branch_id, year_month_jalali, person_id, price_per_kg, created_by)
-     VALUES (?,?,?,?,?)
-     ON DUPLICATE KEY UPDATE price_per_kg = VALUES(price_per_kg)`,
-    [branch_id || null, month, person_id || null, price_per_kg, req.user?.uid || null]
-  );
+  if (!(Number(price_per_kg) > 0)) throw new AppError(400, 'قیمت لازم است');
+  // کلیدِ یکتا ردیف‌های person_id=NULL را تکراری نمی‌داند؛ پس اول به‌روزرسانی، و اگر نبود درج
+  await withTx(async (conn) => {
+    const [u] = await conn.query(
+      'UPDATE milk_price_history SET price_per_kg = ? WHERE year_month_jalali = ? AND person_id <=> ?',
+      [price_per_kg, month, person_id || null]);
+    if (!u.affectedRows) await conn.query(
+      `INSERT INTO milk_price_history (branch_id, year_month_jalali, person_id, price_per_kg, created_by)
+       VALUES (?,?,?,?,?)`,
+      [branch_id || null, month, person_id || null, price_per_kg, req.user?.uid || null]);
+  });
   res.status(201).json({ month, price_per_kg, person_id: person_id || null });
 }));
 

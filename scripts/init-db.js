@@ -94,8 +94,8 @@ async function main() {
     await conn.query("INSERT INTO products (code,name,category_id,unit_id,base_price,is_raw_milk,track_stock) VALUES ('MILK-RAW','شیر خام',?,?,0,1,0)", [cat?.id || null, kg?.id || null]);
   }
 
-  // ۸) قیمت شیرِ ماه جاری
-  const [[mp]] = await conn.query("SELECT id FROM milk_price_history WHERE year_month_jalali=? AND person_id IS NULL", [ymJ()]);
+  // ۸) قیمت اولیهٔ شیر (فقط اگر هیچ قیمت عمومی‌ای نیست؛ قیمتِ ماه‌های قبل خودکار ادامه دارد)
+  const [[mp]] = await conn.query("SELECT id FROM milk_price_history WHERE person_id IS NULL LIMIT 1");
   if (!mp) await conn.query("INSERT INTO milk_price_history (branch_id,year_month_jalali,person_id,price_per_kg) VALUES (?,?,NULL,?)", [br.id, ymJ(), MILK_PRICE]);
 
   console.log(`\n✅ دیتابیس آماده است. ورود: ${ADMIN_USER} / ${ADMIN_PASS}`);

@@ -215,6 +215,15 @@
       <p class="text-[11px] text-gray-400 mt-2">برای محاسبهٔ «درصد پر بودن مخزن» در داشبورد استفاده می‌شود.</p>
       <p id="siloMsg" class="text-green-600 text-xs mt-2"></p>
     </div>
+    <div class="skeu-card p-6 max-w-md">
+      <h3 class="font-bold text-gray-800 mb-4"><i class="fa-solid fa-bottle-droplet text-green-600 ml-1"></i> قیمت پیش‌فرض شیر</h3>
+      <div class="flex gap-2 items-end">
+        <div class="flex-1"><label class="text-xs text-gray-500 block mb-1">قیمت هر کیلو (ریال)</label><input id="milkPrice" type="number" inputmode="numeric" class="input-skeu rounded-lg px-3 py-2.5 w-full"></div>
+        <button onclick="saveMilkPrice()" class="bg-green-600 text-white px-5 py-2.5 rounded-lg font-bold hover:bg-green-700">ذخیره</button>
+      </div>
+      <p class="text-[11px] text-gray-400 mt-2">در فرم «ثبت تحویل شیر» خودکار پر می‌شود و همان‌جا قابل تغییر است. تا وقتی عوضش نکنید برای ماه‌های بعد هم می‌ماند.</p>
+      <p id="milkPriceMsg" class="text-green-600 text-xs mt-2"></p>
+    </div>
 
     <div class="skeu-card p-6 max-w-xl">
       <div class="flex flex-wrap items-center justify-between gap-3 mb-3">
@@ -364,7 +373,10 @@ async function toggleTrust(id,val){ try{ await api('/persons/'+id+'/trusted',{me
 function showCurrency(c){ document.querySelectorAll('.curbtn').forEach(b=>b.className='curbtn flex-1 py-3 rounded-lg border-2 font-bold '+(b.dataset.cur===c?'border-green-600 bg-green-50 text-green-700':'border-gray-200 text-gray-500')); }
 async function saveCurrency(c){ try{ await api('/settings/currency',{method:'PUT',body:{value:c}}); showCurrency(c);
     document.getElementById('curMsg').textContent='ذخیره شد ✓ — صفحه دوباره بارگذاری می‌شود'; setTimeout(()=>location.reload(),900); }catch(e){ toast(e.message,'err'); } }
-async function loadGeneral(){ const s=await api('/settings'); document.getElementById('siloCap').value = s.silo_capacity_kg || 20000; showCurrency(s.currency==='toman'?'toman':'rial'); checkUpdate(); }
+async function loadGeneral(){ const s=await api('/settings'); document.getElementById('siloCap').value = s.silo_capacity_kg || 20000; showCurrency(s.currency==='toman'?'toman':'rial'); checkUpdate();
+  try{ document.getElementById('milkPrice').value=fromRial((await api('/milk/price')).price); }catch(e){ toast(e.message,'err'); } }
+async function saveMilkPrice(){ const v=Number(document.getElementById('milkPrice').value); if(!(v>0)){ toast('قیمت را وارد کنید','err'); return; }
+  try{ await api('/milk/price',{method:'POST',body:{price_per_kg:toRial(v)}}); document.getElementById('milkPriceMsg').textContent='ذخیره شد ✓'; setTimeout(()=>document.getElementById('milkPriceMsg').textContent='',2500); }catch(e){ toast(e.message,'err'); } }
 async function checkUpdate(){ const box=document.getElementById('verBox'), btn=document.getElementById('updBtn'); box.textContent='در حال بررسی…';
   try{ const v=await api('/system/version');
     if(v.behind>0){ box.innerHTML=`<span class="text-amber-700 font-bold"><i class="fa-solid fa-circle-up ml-1"></i> ${v.behind} به‌روزرسانیِ جدید موجود است.</span><div class="text-[11px] text-gray-400 mt-1">فعلی: ${v.current}<br>جدید: ${v.latest}</div>`; btn.disabled=false; btn.classList.remove('opacity-50'); }
