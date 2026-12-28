@@ -6,6 +6,7 @@
 // بعد به رشنونگ فرستاده می‌شود؛ وضعیت، رایگان/با فاکتور بودن، پاسخ و شمارهٔ فاکتور هر چند دقیقه برمی‌گردد.
 //   تنظیم: مدیر در صفحهٔ «پشتیبانی» آدرس و کلید را وارد می‌کند؛ یا در .env با SUPPORT_API_URL و SUPPORT_API_KEY (اولویت دارد).
 //   کلید از «تیکت‌ها ← نصب‌ها و کلیدها» در رشنونگ گرفته می‌شود.
+import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
@@ -75,6 +76,8 @@ export async function testConnection(url, key) {
 async function remote(method, p, body, cfgArg) {
   const cfg = cfgArg || await supportConfig();
   if (!cfg.configured) throw new Error('اتصال به پشتیبانی تنظیم نشده است');
+  // آدرسِ وب‌هوکِ خودمان را اعلام می‌کنیم تا هر تغییرِ تیکت همان لحظه خبر داده شود (فقط با آدرسِ عمومیِ https)
+  const base = await publicBaseUrl().catch(() => '');
   let res;
   try {
     res = await fetch(cfg.url + '/api/public/tickets' + p, {
@@ -84,6 +87,7 @@ async function remote(method, p, body, cfgArg) {
         Authorization: 'Bearer ' + cfg.key,
         'X-Requested-With': 'XMLHttpRequest',   // سامانهٔ فاکتور درخواستِ تغییردهنده را بدون این سربرگ رد می‌کند
         ...(APP_VERSION ? { 'X-App-Version': APP_VERSION } : {}),
+        ...(/^https:\/\/[\x21-\x7e]+$/i.test(base) ? { 'X-Webhook-Url': base + '/api/support-hook' } : {}),
       },
       body: body ? JSON.stringify(body) : undefined,
       signal: AbortSignal.timeout(15_000),
@@ -199,4 +203,28 @@ export async function syncSupport(opts) {
   const push = await pushPending();
   const pull = await pullUpdates(opts);
   return { configured: true, ...push, ...pull };
+}
+
+// ---- وب‌هوک: سامانهٔ فاکتور همان لحظهٔ تغییرِ تیکت خبر می‌دهد ----
+/** امضا = HMAC-SHA256 روی «زمان.tickets.changed» با کلیدِ sha256(کلیدِ پشتیبانی)؛ زمان حداکثر ۵ دقیقه اختلاف. */
+export async function verifyHook(timestamp, signature) {
+  const cfg = await supportConfig();
+  if (!cfg.configured || !/^\d{10}$/.test(timestamp || '') || !/^[0-9a-f]{64}$/.test(signature || '')) return false;
+  if (Math.abs(Date.now() / 1000 - Number(timestamp)) > 300) return false;
+  const secret = crypto.createHash('sha256').update(cfg.key).digest('hex');
+  const want = crypto.createHmac('sha256', secret).update(`${timestamp}.tickets.changed`).digest();
+  return crypto.timingSafeEqual(want, Buffer.from(signature, 'hex'));
+}
+
+// چند خبرِ پشتِ‌سرِهم = یک دریافتِ در حال اجرا و حداکثر یکی در صف (پیامِ بلهٔ تکراری فرستاده نشود)
+let hookRun = null, hookAgain = false;
+export function syncFromHook() {
+  if (hookRun) { hookAgain = true; return hookRun; }
+  hookRun = (async () => {
+    do {
+      hookAgain = false;
+      await syncSupport({ full: true }).catch((e) => console.error('support hook:', e.message));
+    } while (hookAgain);
+  })().finally(() => { hookRun = null; });
+  return hookRun;
 }

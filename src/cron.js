@@ -157,8 +157,8 @@ export function startCron() {
   cron.schedule('0 2 * * *', runBackup);
   // هر روز ساعت ۰۷:۰۰ گزارش روزانه
   cron.schedule('0 7 * * *', runDailyReport);
-  // هر ۱۰ دقیقه: ارسالِ تیکت‌های معوق و دریافتِ وضعیتِ تیکت‌ها از سامانهٔ فاکتور
-  cron.schedule('*/10 * * * *', () => syncSupport().catch((e) => console.error('support sync:', e.message)));
+  // هر ۱۰ دقیقه (پشتیبانِ وب‌هوک): ارسالِ تیکت‌های معوق و دریافتِ وضعیتِ تیکت‌ها از سامانهٔ فاکتور
+  cron.schedule('*/10 * * * *', () => syncSupport({ full: true }).catch((e) => console.error('support sync:', e.message)));
   // چاپ خودکار بارنامه لغو شد؛ راننده هنگام بارگیری همه را دستی چاپ می‌کند.
   console.log('⏰ کرون فعال شد: گزارش شبانه ۰۰:۰۰، بک‌آپ ۰۲:۰۰، گزارش ۰۷:۰۰');
 }

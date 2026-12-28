@@ -114,7 +114,7 @@ function spRow(t){
 }
 function faDateTime(s){ try { return new Intl.DateTimeFormat('fa-IR',{ dateStyle:'short', timeStyle:'short' }).format(new Date(String(s).replace(' ','T'))); } catch { return ''; } }
 
-let spInfo = null;
+let spInfo = null, spSeen = '';
 async function spLoad(){
   const r = await api('/support');
   spInfo = r;
@@ -128,6 +128,7 @@ async function spLoad(){
     ? `<i class="fa-solid fa-circle-check text-green-600 ml-1"></i>متصل به <span dir="ltr">${esc(c.url)}</span> · کلید <span dir="ltr">…${esc(c.key_hint)}</span>${c.source === 'env' ? ' (از فایل .env)' : ''}${change}`
     : '<i class="fa-solid fa-circle-xmark text-amber-500 ml-1"></i>به پشتیبانی وصل نیست';
   document.getElementById('spVersion').textContent = r.app_version ? 'نسخهٔ برنامه: ' + r.app_version : '';
+  spSeen = JSON.stringify(r.tickets);
   document.getElementById('spList').innerHTML = r.tickets.map(spRow).join('') || '<p class="p-6 text-center text-gray-400 text-sm">هنوز تیکتی ثبت نشده است.</p>';
 }
 function spCfgFill(c){
@@ -184,6 +185,16 @@ async function spSync(){
   catch(e){ toast(e.message, 'err'); }
   finally { btn.disabled = false; }
 }
+// تا صفحه باز است: اگر وضعیتِ تیکتی عوض شد، فهرست خودش تازه شود (فقط وقتی چیزی واقعاً عوض شده)
+setInterval(async () => {
+  if (document.hidden || !spInfo) return;
+  try {
+    const r = await api('/support');
+    if (JSON.stringify(r.tickets) === spSeen) return;
+    spSeen = JSON.stringify(r.tickets);
+    document.getElementById('spList').innerHTML = r.tickets.map(spRow).join('');
+  } catch { /* دفعهٔ بعد */ }
+}, 10_000);
 (async function(){ const u = await guard(['staff']); if (!u) return; mountChrome('support','پشتیبانی'); spRenderKinds(); spLoad(); })();
 </script>
 </body>

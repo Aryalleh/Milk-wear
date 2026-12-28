@@ -35,6 +35,7 @@ import agentRoutes from './routes/agent.js';
 import printRoutes from './routes/print.js';
 import systemRoutes from './routes/system.js';
 import supportRoutes from './routes/support.js';
+import supportHookRoutes from './routes/support-hook.js';
 import { auditLogger } from './audit.js';
 import { getCurrency } from './currency.js';
 
@@ -166,6 +167,7 @@ app.use('/api/expenses', staffRequired, expensesRoutes);
 app.use('/api/packagings', staffRequired, packagingsRoutes);
 app.use('/api/submissions', staffRequired, submissionsRoutes);
 app.use('/api/print', staffRequired, printRoutes);
+app.use('/api/support-hook', supportHookRoutes);   // خبرِ فوریِ تغییرِ تیکت (امضاشده)
 app.use('/api/support', staffRequired, supportRoutes);   // تیکت پشتیبانی → سامانهٔ فاکتور
 
 // هندلر خطای مرکزی
