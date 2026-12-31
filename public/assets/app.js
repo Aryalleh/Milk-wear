@@ -69,7 +69,7 @@ async function guard(kinds){
   return u;
 }
 
-/* ---------- ابطالِ دریافت/پرداختِ اشتباه (دکمهٔ کنارِ ردیف در «گردش حساب») ---------- */
+/* ---------- ابطالِ دریافت/پرداخت یا اعتبار/هدیهٔ اشتباه (دکمهٔ کنارِ ردیف در «گردش حساب») ---------- */
 function voidPayBtn(r){
   if(!r.voidable) return '';
   if(r.locked) return `<button disabled title="روز/ماه بسته شده است" class="px-2.5 py-2 rounded-lg bg-gray-100 text-gray-400 text-xs font-bold whitespace-nowrap"><i class="fa-solid fa-lock ml-1"></i>ابطال</button>`;

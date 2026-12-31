@@ -1,6 +1,6 @@
 {
   "name": "milk-wear",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "سامانه یکپارچه مدیریت زنجیره لبنیات — MVP",
   "type": "module",
   "main": "src/server.js",

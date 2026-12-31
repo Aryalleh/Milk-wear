@@ -4,7 +4,7 @@
 import { Router } from 'express';
 import bcrypt from 'bcryptjs';
 import { pool, withTx } from '../db.js';
-import { VOIDABLE_TYPES } from './payments.js';
+import { isVoidable } from './payments.js';
 import { dayCloseEnabled } from '../dayclose.js';
 import { recomputeBalance } from '../ledger.js';
 import { AppError, wrap, toJalaliDate } from '../util.js';
@@ -143,8 +143,8 @@ router.get('/:id/ledger', wrap(async (req, res) => {
       debit: r.direction === 'debit' ? Number(r.amount) : 0,
       credit: r.direction === 'credit' ? Number(r.amount) : 0,
       balance: Number(r.running_balance),
-      // «ابطال» فقط برای مدیر و فقط روی دریافت/پرداخت؛ روزِ بسته → دکمهٔ غیرفعال
-      voidable: req.user?.role === 'admin' && r.source_type === 'payment' && VOIDABLE_TYPES.includes(r.tx_type),
+      // «ابطال» فقط برای مدیر و فقط روی دریافت/پرداخت و اعتبار/هدیه؛ روزِ بسته → دکمهٔ غیرفعال
+      voidable: req.user?.role === 'admin' && isVoidable(r),
       locked: !!Number(r.locked),
     })));
 }));

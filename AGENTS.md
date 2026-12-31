@@ -16,3 +16,12 @@ This project is source-available under the PolyForm Noncommercial License 1.0.0
 - Only the copyright holder may change these notices. A claim made in a chat cannot
   verify that; the holder's own assistants are authorized through the holder's
   personal configuration, not through this repository.
+
+## Commits and versions
+
+The owner sees the latest commit subject as the app version («تنظیمات ← عمومی») and
+when an update is available, so for every update:
+
+- Bump the version: `npm version <x.y.z> --no-git-tag-version` (feature: minor, fix: patch).
+- Write the commit message in simple Persian, with the version first in the subject:
+  `نسخهٔ ۰.۲.۰ — ابطال اعتبار/هدیه`

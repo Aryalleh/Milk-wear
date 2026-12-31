@@ -3,13 +3,15 @@
 // Required Notice: keep this header in all copies. Noncommercial use only; see LICENSE and NOTICE. [id: 8b463744-6dd1-4479-9e2a-35f8cab84656]
 import { Router } from 'express';
 import { pool, withTx } from '../db.js';
-import { postTransaction, voidTransactionsBySource } from '../ledger.js';
+import { postTransaction, recomputeBalance, voidTransaction } from '../ledger.js';
 import { assertDayOpen, recordDay } from '../dayclose.js';
 import { requireRole } from '../auth.js';
 import { AppError, wrap, currentJalaliMonth } from '../util.js';
 
 const router = Router();
-export const VOIDABLE_TYPES = ['PAYMENT_IN', 'PAYMENT_OUT', 'CASH_WITHDRAWAL'];
+// ردیف‌هایی که دکمهٔ «ابطال» دارند: دریافت/پرداخت، و اعتبار/هدیه یا بدهیِ دستی
+export const isVoidable = (tx) => (tx.source_type === 'payment' && ['PAYMENT_IN', 'PAYMENT_OUT', 'CASH_WITHDRAWAL'].includes(tx.tx_type))
+  || (tx.source_type === 'manual' && tx.tx_type === 'ADJUSTMENT');
 
 // ثبت پرداخت
 //  direction=out  → پرداخت پول به دامدار (تسویه/علی‌الحساب)
@@ -128,30 +130,29 @@ async function orderOfPayment(conn, tx, pay) {
   return order;
 }
 
-// ابطالِ دریافت/پرداختِ اشتباه (فقط مدیر، تا قبل از «بستن روز») — ردیف از مانده و گزارش‌ها خارج می‌شود و سابقه می‌ماند
+// ابطالِ دریافت/پرداخت یا اعتبار/هدیهٔ اشتباه (فقط مدیر، تا قبل از «بستن روز») — ردیف از مانده و گزارش‌ها خارج می‌شود و سابقه می‌ماند
 router.post('/void/:txId', requireRole('admin'), wrap(async (req, res) => {
   const reason = String(req.body?.reason || '').trim().slice(0, 150) || 'ابطال دستی';
   const balance = await withTx(async (conn) => {
     const [[tx]] = await conn.query("SELECT * FROM transactions WHERE id = ? AND status='active' FOR UPDATE", [req.params.txId]);
     if (!tx) throw new AppError(404, 'تراکنش فعال یافت نشد');
-    if (tx.source_type !== 'payment' || !VOIDABLE_TYPES.includes(tx.tx_type))
-      throw new AppError(400, 'فقط دریافت و پرداخت از اینجا باطل می‌شود');
+    if (!isVoidable(tx)) throw new AppError(400, 'فقط دریافت، پرداخت و اعتبار/هدیه از اینجا باطل می‌شود');
     if (tx.is_locked) throw new AppError(409, 'تراکنش در ماه بسته‌شده قابل ابطال نیست');
     await assertDayOpen(conn, await recordDay(conn, 'transactions', 'tx_date', tx.id), tx.branch_id);
 
-    const [[pay]] = await conn.query('SELECT * FROM payments WHERE id=?', [tx.source_id]);
+    const [[pay]] = tx.source_type === 'payment' ? await conn.query('SELECT * FROM payments WHERE id=?', [tx.source_id]) : [[]];
     const order = pay ? await orderOfPayment(conn, tx, pay) : null;
     if (order) await conn.query('UPDATE orders SET paid_amount = paid_amount - ? WHERE id=?', [tx.amount, order.id]);
 
-    await voidTransactionsBySource(conn, { sourceType: 'payment', sourceId: tx.source_id, userId: req.user?.uid || null, reason });
+    await voidTransaction(conn, tx, { userId: req.user?.uid || null, reason });
+    const newBalance = await recomputeBalance(conn, tx.person_id);
     // تسویهٔ باطل‌شده دیگر «آخرین تسویه» نیست (مبنای صورتحسابِ «از آخرین تسویه»)
     if (pay?.note === 'تسویهٔ کامل') await conn.query(
       `UPDATE account_balances SET last_settlement_at =
          (SELECT MAX(t.tx_date) FROM transactions t JOIN payments p ON p.id=t.source_id
            WHERE t.person_id=? AND t.source_type='payment' AND t.status='active' AND p.note='تسویهٔ کامل')
         WHERE person_id=?`, [tx.person_id, tx.person_id]);
-    const [[bal]] = await conn.query('SELECT current_balance FROM account_balances WHERE person_id=?', [tx.person_id]);
-    return Number(bal?.current_balance || 0);
+    return newBalance;
   });
   res.json({ ok: true, balance });
 }));

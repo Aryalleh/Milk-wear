@@ -123,6 +123,26 @@ export async function recomputeBalance(conn, personId) {
   return cb;
 }
 
+/** ابطالِ یک تراکنشِ فعال، بدونِ بازمحاسبهٔ مانده (فراخواننده باید recomputeBalance را صدا بزند). */
+export async function voidTransaction(conn, tx, { userId = null, reason = null } = {}) {
+  if (tx.is_locked) throw new Error('تراکنش در ماه بسته‌شده قابل ابطال نیست');
+  const revDir = tx.direction === 'credit' ? 'debit' : 'credit';
+  await conn.query(
+    `INSERT INTO transactions
+       (branch_id, person_id, tx_type, direction, amount, year_month_jalali,
+        source_type, source_id, description, reverses_tx_id, created_by, status)
+     VALUES (?,?, 'VOID', ?, ?, ?, 'manual', ?, ?, ?, ?, 'voided')`,
+    [tx.branch_id, tx.person_id, revDir, tx.amount, tx.year_month_jalali,
+     tx.id, `ابطال #${tx.id}: ${reason || ''}`, tx.id, userId]
+  );
+  await conn.query("UPDATE transactions SET status = 'voided' WHERE id = ?", [tx.id]);
+  await conn.query(
+    `INSERT INTO audit_logs (entity_type, entity_id, action, old_json, user_id, reason)
+     VALUES ('transactions', ?, 'void', ?, ?, ?)`,
+    [tx.id, JSON.stringify(tx), userId, reason]
+  );
+}
+
 /**
  * ابطالِ همهٔ تراکنش‌های فعالِ مرتبط با یک منبع (شیر/سفارش/پرداخت) — به‌جای حذف.
  * برای هر تراکنش: اصل را voided می‌کند (از مانده خارج می‌شود) و یک ردیفِ VOID فقط برای سابقه می‌سازد.
@@ -136,22 +156,7 @@ export async function voidTransactionsBySource(conn, { sourceType, sourceId, use
   );
   const persons = new Set();
   for (const tx of txs) {
-    if (tx.is_locked) throw new Error('تراکنش در ماه بسته‌شده قابل ابطال نیست');
-    const revDir = tx.direction === 'credit' ? 'debit' : 'credit';
-    await conn.query(
-      `INSERT INTO transactions
-         (branch_id, person_id, tx_type, direction, amount, year_month_jalali,
-          source_type, source_id, description, reverses_tx_id, created_by, status)
-       VALUES (?,?, 'VOID', ?, ?, ?, 'manual', ?, ?, ?, ?, 'voided')`,
-      [tx.branch_id, tx.person_id, revDir, tx.amount, tx.year_month_jalali,
-       tx.id, `ابطال #${tx.id}: ${reason || ''}`, tx.id, userId]
-    );
-    await conn.query("UPDATE transactions SET status = 'voided' WHERE id = ?", [tx.id]);
-    await conn.query(
-      `INSERT INTO audit_logs (entity_type, entity_id, action, old_json, user_id, reason)
-       VALUES ('transactions', ?, 'void', ?, ?, ?)`,
-      [tx.id, JSON.stringify(tx), userId, reason]
-    );
+    await voidTransaction(conn, tx, { userId, reason });
     persons.add(tx.person_id);
   }
   for (const pid of persons) await recomputeBalance(conn, pid);
