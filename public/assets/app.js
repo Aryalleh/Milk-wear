@@ -69,6 +69,34 @@ async function guard(kinds){
   return u;
 }
 
+/* ---------- ابطالِ دریافت/پرداختِ اشتباه (دکمهٔ کنارِ ردیف در «گردش حساب») ---------- */
+function voidPayBtn(r){
+  if(!r.voidable) return '';
+  if(r.locked) return `<button disabled title="روز/ماه بسته شده است" class="px-2.5 py-2 rounded-lg bg-gray-100 text-gray-400 text-xs font-bold whitespace-nowrap"><i class="fa-solid fa-lock ml-1"></i>ابطال</button>`;
+  return `<button onclick="voidPayment(${r.id},${r.credit||r.debit},'${r.date_jalali}',this)" class="px-2.5 py-2 rounded-lg bg-red-50 text-red-600 text-xs font-bold whitespace-nowrap"><i class="fa-solid fa-ban ml-1"></i>ابطال</button>`; }
+async function voidPayment(id, amount, date, btn){
+  const reason=prompt(`این ردیف باطل شود؟\nمبلغ: ${money(amount)} ${CUR_FA} — تاریخ: ${date}\n\nعلت ابطال:`, 'ثبت اشتباه');
+  if(reason===null) return;
+  btn.disabled=true;
+  try{ const d=await api('/payments/void/'+id,{method:'POST',body:{reason}}); const b=Number(d.balance);
+    toast('باطل شد · مانده: '+(b?`${money(Math.abs(b))} ${CUR_FA} ${b<0?'بدهکار':'بستانکار'}`:'تسویه')); refresh(); }
+  catch(e){ btn.disabled=false; toast(e.message,'err'); } }
+
+/* ---------- خبرِ به‌روزرسانی برای مدیر: بعد از هر ورود (و هر بار باز شدنِ برنامه) یک‌بار بررسی می‌شود ---------- */
+const MW_UPD='mwUpdate';   // sessionStorage: نبود = بررسی نشده، '0' = به‌روز یا «بعداً»، n = تعدادِ به‌روزرسانی
+async function mwUpdateNotice(after){
+  try{
+    let n=sessionStorage.getItem(MW_UPD);
+    if(n===null){ n=String(Number((await api('/system/version')).behind)||0); sessionStorage.setItem(MW_UPD,n); }
+    if(!Number(n)) return;
+    const el=document.createElement('div'); el.id='mwUpdate';
+    el.className='bg-amber-100 border-b border-amber-300 text-amber-900 px-4 py-3 text-sm font-bold';
+    el.innerHTML=`<div class="max-w-[1200px] mx-auto flex items-center justify-between gap-3"><span><i class="fa-solid fa-circle-up ml-1"></i> برنامه نیاز به به‌روزرسانی دارد (${fmt(n)} مورد جدید)</span>
+      <span class="flex gap-2 shrink-0"><a href="/settings#general" class="bg-amber-600 text-white px-3 py-2 rounded-lg">به‌روزرسانی</a><button class="px-2 py-2 text-amber-800">بعداً</button></span></div>`;
+    el.querySelector('button').onclick=()=>{ sessionStorage.setItem(MW_UPD,'0'); el.remove(); };
+    after.after(el);
+  }catch{ /* بدونِ اینترنت/گیت: در صفحهٔ بعد دوباره بررسی می‌شود */ } }
+
 /* ---------- هدر و ناوبری مشترک کارمندان ---------- */
 const NAV_SHORT = { dashboard:'خانه', operations:'شیر', customers:'مشتری', orders:'سفارش', inventory:'انبار', reports:'گزارش', settings:'تنظیم' };
 const NAV = [
@@ -125,6 +153,7 @@ function mountChrome(active, title){
   </div>`;
 
   document.body.prepend(mtop); document.body.prepend(top); document.body.appendChild(bottom);
+  if (isAdmin) mwUpdateNotice(mtop);
 }
 
 // فهرست صفحاتِ قابل‌دسترسِ کاربر (برای منوی لانچر داشبوردِ نقش‌های محدود)

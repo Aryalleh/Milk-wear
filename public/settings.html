@@ -392,7 +392,7 @@ async function loadGeneral(){ const s=await api('/settings'); document.getElemen
 async function saveMilkPrice(){ const v=Number(document.getElementById('milkPrice').value); if(!(v>0)){ toast('قیمت را وارد کنید','err'); return; }
   try{ await api('/milk/price',{method:'POST',body:{price_per_kg:toRial(v)}}); document.getElementById('milkPriceMsg').textContent='ذخیره شد ✓'; setTimeout(()=>document.getElementById('milkPriceMsg').textContent='',2500); }catch(e){ toast(e.message,'err'); } }
 async function checkUpdate(){ const box=document.getElementById('verBox'), btn=document.getElementById('updBtn'); box.textContent='در حال بررسی…';
-  try{ const v=await api('/system/version');
+  try{ const v=await api('/system/version'); if(!v.behind){ sessionStorage.setItem('mwUpdate','0'); document.getElementById('mwUpdate')?.remove(); }
     if(v.behind>0){ box.innerHTML=`<span class="text-amber-700 font-bold"><i class="fa-solid fa-circle-up ml-1"></i> ${v.behind} به‌روزرسانیِ جدید موجود است.</span><div class="text-[11px] text-gray-400 mt-1">فعلی: ${v.current}<br>جدید: ${v.latest}</div>`; btn.disabled=false; btn.classList.remove('opacity-50'); }
     else{ box.innerHTML=`<span class="text-green-700 font-bold"><i class="fa-solid fa-circle-check ml-1"></i> برنامه به‌روز است.</span><div class="text-[11px] text-gray-400 mt-1">${v.current}</div>`; btn.disabled=true; }
   }catch(e){ box.innerHTML='<span class="text-red-500">خطا در بررسی نسخه: '+e.message+'</span>'; }
@@ -400,7 +400,7 @@ async function checkUpdate(){ const box=document.getElementById('verBox'), btn=d
 async function doUpdate(){ if(!confirm('برنامه به‌روزرسانی و ری‌استارت شود؟ ممکن است چند ثانیه قطع شود.'))return;
   const btn=document.getElementById('updBtn'), log=document.getElementById('updLog');
   btn.disabled=true; btn.innerHTML='<i class="fa-solid fa-spinner fa-spin ml-1"></i> در حال به‌روزرسانی…'; log.classList.remove('hidden'); log.textContent='…';
-  try{ const r=await api('/system/update',{method:'POST'}); log.textContent=r.log||''; toast('به‌روزرسانی انجام شد؛ ری‌استارت…');
+  try{ const r=await api('/system/update',{method:'POST'}); log.textContent=r.log||''; sessionStorage.removeItem('mwUpdate'); toast('به‌روزرسانی انجام شد؛ ری‌استارت…');
     setTimeout(()=>location.reload(), 6000);
   }catch(e){ log.textContent=(e.message||'خطا'); btn.disabled=false; btn.innerHTML='<i class="fa-solid fa-cloud-arrow-down ml-1"></i> تلاش مجدد'; toast('به‌روزرسانی ناموفق','err'); }
 }
@@ -438,7 +438,9 @@ async function addPerson(){ const name=document.getElementById('pName').value.tr
 async function linkBale(id){ const v=prompt('شناسهٔ عددی بله (خالی=حذف):'); if(v===null)return; try{ await api('/users/'+id+'/bale',{method:'PUT',body:{bale_user_id:v.trim()||null}}); loadUsers(); }catch(e){alert(e.message);} }
 async function loadAudit(){ const q=document.getElementById('auditQ').value?'?q='+encodeURIComponent(document.getElementById('auditQ').value):''; const rows=await api('/audit'+q);
   document.getElementById('auditTable').innerHTML=rows.map(r=>`<tr><td class="p-3 text-gray-500 whitespace-nowrap">${r.when}</td><td class="p-3 font-bold">${r.actor}</td><td class="p-3">${r.label||(ACTION_FA[r.action]||r.action)}</td><td class="p-3 text-xs text-gray-400">${ACTION_FA[r.action]||r.action}</td><td class="p-3 text-gray-500 text-xs">${r.path||''}</td><td class="p-3 ${r.status>=400?'text-red-600':'text-green-600'}">${r.status||''}</td><td class="p-3 text-gray-500">${r.ip||'—'}</td></tr>`).join('')||'<tr><td colspan="7" class="p-4 text-center text-gray-400">لاگی نیست</td></tr>'; }
-(async function(){ const u=await guard(['staff']); if(!u) return; if(u.role!=='admin'){ location.href='/dashboard'; return; } mountChrome('settings','تنظیمات'); loadSites(); })();
+(async function(){ const u=await guard(['staff']); if(!u) return; if(u.role!=='admin'){ location.href='/dashboard'; return; } mountChrome('settings','تنظیمات');
+  const go=()=>{ if(location.hash==='#general'){ tab('general'); document.getElementById('updBtn').scrollIntoView({block:'center'}); } };
+  window.addEventListener('hashchange',go); if(location.hash==='#general') go(); else loadSites(); })();
 </script>
 </body>
 </html>

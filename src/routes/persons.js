@@ -4,6 +4,8 @@
 import { Router } from 'express';
 import bcrypt from 'bcryptjs';
 import { pool, withTx } from '../db.js';
+import { VOIDABLE_TYPES } from './payments.js';
+import { dayCloseEnabled } from '../dayclose.js';
 import { recomputeBalance } from '../ledger.js';
 import { AppError, wrap, toJalaliDate } from '../util.js';
 import { getCurrency, fmtMoney, curLabel } from '../currency.js';
@@ -117,14 +119,17 @@ router.get('/:id/dashboard', wrap(async (req, res) => {
 router.get('/:id/ledger', wrap(async (req, res) => {
   const { id } = req.params;
   const [rows] = await pool.query(
-    `SELECT t.id, t.tx_date, t.tx_type, t.description, t.direction, t.amount, t.status,
+    `SELECT t.id, t.tx_date, t.tx_type, t.description, t.direction, t.amount, t.status, t.source_type,
+            (t.is_locked = 1 OR (? AND EXISTS(SELECT 1 FROM day_closings dc
+               WHERE dc.day = DATE(t.tx_date) AND dc.status='closed'
+                 AND (dc.branch_id = t.branch_id OR dc.branch_id IS NULL)))) AS locked,
             rev.tx_type AS reverses_type,
             SUM(CASE WHEN t.direction='credit' THEN t.amount ELSE -t.amount END)
               OVER (ORDER BY t.tx_date, t.id) AS running_balance
        FROM transactions t
        LEFT JOIN transactions rev ON rev.id = t.reverses_tx_id
       WHERE t.person_id = ? AND t.status='active'
-      ORDER BY t.tx_date, t.id`, [id]);
+      ORDER BY t.tx_date, t.id`, [await dayCloseEnabled(pool) ? 1 : 0, id]);
   // تحویل شیر (و ابطالِ تحویل شیر) در بخشِ «تحویل‌های شیر» نشان داده می‌شود، نه در گردش حساب.
   // مانده رونده روی همهٔ تراکنش‌ها حساب شده تا با ماندهٔ واقعیِ حساب بخواند.
   res.json(rows
@@ -138,6 +143,9 @@ router.get('/:id/ledger', wrap(async (req, res) => {
       debit: r.direction === 'debit' ? Number(r.amount) : 0,
       credit: r.direction === 'credit' ? Number(r.amount) : 0,
       balance: Number(r.running_balance),
+      // «ابطال» فقط برای مدیر و فقط روی دریافت/پرداخت؛ روزِ بسته → دکمهٔ غیرفعال
+      voidable: req.user?.role === 'admin' && r.source_type === 'payment' && VOIDABLE_TYPES.includes(r.tx_type),
+      locked: !!Number(r.locked),
     })));
 }));
 

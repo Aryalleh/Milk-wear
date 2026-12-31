@@ -43,7 +43,7 @@
   </div>
 
 <script>
-  function go(user){ location.href = user.kind==='person' ? '/panel' : '/dashboard'; }
+  function go(user){ try{ sessionStorage.removeItem('mwUpdate'); }catch{} location.href = user.kind==='person' ? '/panel' : '/dashboard'; }
   async function doLogin(){
     const username=document.getElementById('u').value.trim(), password=document.getElementById('p').value;
     if(!username||!password){ document.getElementById('err').textContent='نام کاربری و رمز را وارد کنید'; return; }
