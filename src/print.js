@@ -182,6 +182,17 @@ export async function enqueuePrint({ kind, refType = 'none', refId = null, branc
   return r.insertId;
 }
 
+// کاری که تا این مدت بعد از ثبت چاپ نشده باشد لغو می‌شود (تا با وصل شدنِ دوبارهٔ پرینتر، چاپ‌های کهنه بیرون نیاید)
+export const PRINT_EXPIRE_HOURS = 3;
+export async function cancelStalePrints() {
+  const [r] = await pool.query(
+    `UPDATE print_jobs SET status='canceled', client_png=NULL,
+            error=LEFT(CONCAT('لغو خودکار: بیش از ${PRINT_EXPIRE_HOURS} ساعت چاپ نشد', IF(error IS NULL, '', CONCAT(' — ', error))), 250)
+      WHERE status IN ('queued','printing','error') AND created_at <= NOW() - INTERVAL ${PRINT_EXPIRE_HOURS} HOUR`);
+  if (r.affectedRows) console.log(`🖨 ${r.affectedRows} کارِ چاپِ قدیمی لغو شد`);
+  return r.affectedRows;
+}
+
 export async function enqueueWaybill(orderId, copies = 1) {
   const b = await buildWaybillPayload(orderId);
   if (!b) return null;

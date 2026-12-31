@@ -81,6 +81,7 @@ const TABLES = [
 // تغییرِ نوعِ ENUM — اجرای دوبارهٔ MODIFY امن است (idempotent)
 const MODIFIES = [
   ["print_jobs", "MODIFY kind ENUM('waybill','receipt','statement','manifest','test') NOT NULL"],
+  ["print_jobs", "MODIFY status ENUM('queued','printing','done','error','canceled') NOT NULL DEFAULT 'queued'"],
   ["transactions", "MODIFY tx_type ENUM('MILK_DELIVERY','PRODUCT_SALE','FEED_SALE','CASH_WITHDRAWAL','PAYMENT_OUT','PAYMENT_IN','ADJUSTMENT','REFUND','OPENING_BALANCE','VOID','PURCHASE','GOODS_IN') NOT NULL"],
 ];
 

@@ -328,7 +328,7 @@ CREATE TABLE IF NOT EXISTS `print_jobs` (
   `ref_id` bigint DEFAULT NULL,
   `copies` int NOT NULL DEFAULT '1',
   `payload` json NOT NULL,
-  `status` enum('queued','printing','done','error') NOT NULL DEFAULT 'queued',
+  `status` enum('queued','printing','done','error','canceled') NOT NULL DEFAULT 'queued',
   `attempts` int NOT NULL DEFAULT '0',
   `error` varchar(255) DEFAULT NULL,
   `agent_id` varchar(64) DEFAULT NULL,

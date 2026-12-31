@@ -31,7 +31,7 @@ router.get('/jobs', wrap(async (req, res) => {
 router.get('/summary', wrap(async (req, res) => {
   const [rows] = await pool.query(
     "SELECT status, COUNT(*) n FROM print_jobs GROUP BY status");
-  const map = { queued: 0, printing: 0, done: 0, error: 0 };
+  const map = { queued: 0, printing: 0, done: 0, error: 0, canceled: 0 };
   for (const r of rows) map[r.status] = Number(r.n);
   res.json(map);
 }));

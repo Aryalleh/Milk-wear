@@ -329,7 +329,7 @@ async function saveAccess(){
   try{ await api('/settings/role_pages',{method:'PUT',body:{value:map}}); document.getElementById('accessMsg').textContent='ذخیره شد ✓ (کاربران با ورود بعدی اعمال می‌شود)'; setTimeout(()=>document.getElementById('accessMsg').textContent='',3500); toast('دسترسی‌ها ذخیره شد'); }catch(e){ toast(e.message,'err'); }
 }
 
-const PJ_ST={queued:['در صف','bg-amber-100 text-amber-700'],printing:['در حال چاپ','bg-blue-100 text-blue-700'],done:['چاپ‌شده','bg-green-100 text-green-700'],error:['خطا','bg-red-100 text-red-700']};
+const PJ_ST={queued:['در صف','bg-amber-100 text-amber-700'],printing:['در حال چاپ','bg-blue-100 text-blue-700'],done:['چاپ‌شده','bg-green-100 text-green-700'],error:['خطا','bg-red-100 text-red-700'],canceled:['لغوشده','bg-gray-100 text-gray-500']};
 const PJ_KIND={waybill:'بارنامه',receipt:'فاکتور',test:'آزمایشی'};
 let _agentToken='';
 async function loadPrint(){
@@ -362,7 +362,7 @@ async function removeLogo(){ try{ await api('/settings/brand_logo',{method:'PUT'
   document.getElementById('logoPreview').classList.add('hidden'); document.getElementById('logoPlaceholder').classList.remove('hidden'); document.getElementById('logoFile').value=''; toast('لوگو حذف شد'); }catch(e){ toast(e.message,'err'); } }
 async function loadJobs(){
   const [jobs,sum]=await Promise.all([api('/print/jobs'),api('/print/summary')]);
-  document.getElementById('pjSummary').textContent=`صف: ${sum.queued} · در حال چاپ: ${sum.printing} · چاپ‌شده: ${sum.done} · خطا: ${sum.error}`;
+  document.getElementById('pjSummary').textContent=`صف: ${sum.queued} · در حال چاپ: ${sum.printing} · چاپ‌شده: ${sum.done} · خطا: ${sum.error} · لغوشده: ${sum.canceled||0}`;
   document.getElementById('pjTable').innerHTML=jobs.map(j=>`<tr><td class="p-3 font-bold">${j.id}</td><td class="p-3">${PJ_KIND[j.kind]||j.kind}</td><td class="p-3 text-gray-500">${j.ref_type!=='none'?(j.ref_type+' #'+j.ref_id):'—'}</td><td class="p-3"><span class="text-xs px-2 py-0.5 rounded-full ${(PJ_ST[j.status]||['',''])[1]}">${(PJ_ST[j.status]||[j.status])[0]}</span>${j.error?`<span class="block text-[10px] text-red-500 mt-0.5">${j.error}</span>`:''}</td><td class="p-3 text-gray-400">${j.attempts}</td><td class="p-3 text-gray-400 text-xs">${new Date(j.created_at).toLocaleString('fa-IR')}</td></tr>`).join('')||'<tr><td colspan="6" class="p-4 text-center text-gray-400">صف خالی است</td></tr>';
 }
 async function saveDocPref(c){ c.disabled=true; try{ await api('/settings/'+c.dataset.docpref,{method:'PUT',body:{value:c.checked}}); toast('ذخیره شد ✓'); }catch(e){ c.checked=!c.checked; toast(e.message,'err'); } finally{ c.disabled=false; } }

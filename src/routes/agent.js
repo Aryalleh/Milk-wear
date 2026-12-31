@@ -4,7 +4,7 @@
 // API پرینت‌ایجنت: با توکن (نه سشن) احراز می‌شود. ایجنت کنار پرینتر این‌ها را صدا می‌زند.
 import { Router } from 'express';
 import { pool } from '../db.js';
-import { getAgentToken, isLightPrint } from '../print.js';
+import { getAgentToken, isLightPrint, PRINT_EXPIRE_HOURS } from '../print.js';
 import { docHTML } from '../thermal.js';
 import { receiptAccount } from '../account.js';
 import { renderHtmlToPng, renderElementToPng, browserReady, markBrowserBad } from '../render.js';
@@ -30,7 +30,9 @@ router.post('/poll', wrap(async (req, res) => {
   try {
     await conn.beginTransaction();
     const [[job]] = await conn.query(
-      "SELECT * FROM print_jobs WHERE status='queued' ORDER BY id LIMIT 1 FOR UPDATE");
+      // کارِ کهنه هرگز به پرینتر داده نمی‌شود، حتی اگر کرونِ لغو هنوز اجرا نشده باشد
+      `SELECT * FROM print_jobs WHERE status='queued' AND created_at > NOW() - INTERVAL ${PRINT_EXPIRE_HOURS} HOUR
+        ORDER BY id LIMIT 1 FOR UPDATE`);
     if (!job) { await conn.commit(); return res.json({ job: null }); }
     await conn.query(
       "UPDATE print_jobs SET status='printing', picked_at=NOW(), attempts=attempts+1, agent_id=? WHERE id=?",
@@ -103,10 +105,10 @@ router.post('/jobs/:id/error', wrap(async (req, res) => {
   const msg = String(req.body?.error || 'خطای چاپ').slice(0, 250);
   const [[job]] = await pool.query('SELECT attempts FROM print_jobs WHERE id=?', [req.params.id]);
   if (job && job.attempts < 3) {
-    await pool.query("UPDATE print_jobs SET status='queued', error=? WHERE id=?", [msg, req.params.id]);
+    await pool.query("UPDATE print_jobs SET status='queued', error=? WHERE id=? AND status='printing'", [msg, req.params.id]);
     res.json({ ok: true, requeued: true });
   } else {
-    await pool.query("UPDATE print_jobs SET status='error', error=? WHERE id=?", [msg, req.params.id]);
+    await pool.query("UPDATE print_jobs SET status='error', error=? WHERE id=? AND status='printing'", [msg, req.params.id]);
     res.json({ ok: true, requeued: false });
   }
 }));
