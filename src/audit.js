@@ -12,6 +12,8 @@ function sanitize(body) {
   for (const [k, v] of Object.entries(body)) {
     if (SENSITIVE.includes(k)) clone[k] = '***';
     else if (typeof v === 'string' && v.length > 500) clone[k] = v.slice(0, 500) + '…';
+    else if (Array.isArray(v)) clone[k] = v.map((x) => (x && typeof x === 'object' ? sanitize(x) : x));
+    else if (v && typeof v === 'object') clone[k] = sanitize(v);   // رازهای تودرتو (مثل توکنِ رله‌ها)
     else clone[k] = v;
   }
   return clone;

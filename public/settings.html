@@ -249,6 +249,13 @@
         <div><label class="text-xs text-gray-500 block mb-1">آدرس عمومی رله</label><input id="rlUrl" dir="ltr" class="input-skeu rounded-lg px-3 py-2.5 w-full"></div>
         <div class="col-span-2"><label class="text-xs text-gray-500 block mb-1">شناسهٔ حساب Mava شما برای ورود به پنل رله (اختیاری)</label><input id="rlAdmin" dir="ltr" class="input-skeu rounded-lg px-3 py-2.5 w-full"></div>
       </div>
+      <div class="mt-4 border border-gray-200 rounded-xl p-3">
+        <h4 class="font-bold text-sm text-gray-800">همگام‌سازی با رله‌های دیگر</h4>
+        <p class="text-[11px] text-gray-500 mb-2 leading-5">پیام‌ها در هر دو جهت رد و بدل می‌شوند؛ کافی است یکی از دو رله دیگری را اضافه کند. توکن اختیاری است.</p>
+        <label class="flex items-center justify-between gap-2 py-2 text-sm font-bold text-gray-700"><span class="min-w-0"><span dir="ltr">eu-1</span> (رلهٔ اصلی) <span id="rlOriginSync" class="block text-[11px] font-normal text-gray-400"></span></span><input id="rlOrigin" type="checkbox" class="w-5 h-5 accent-green-600 shrink-0"></label>
+        <div id="rlPeers"></div>
+        <button type="button" onclick="addRelayPeer()" class="mt-2 text-sm text-green-700 font-bold">+ افزودن رله</button>
+      </div>
       <div class="flex items-center justify-between gap-3 mt-4"><p id="rlState" class="text-sm font-bold text-gray-500"></p>
         <button onclick="saveRelay()" class="bg-green-600 text-white px-5 py-2.5 rounded-lg font-bold hover:bg-green-700 shrink-0">ذخیره</button></div>
       <p id="rlLink" class="text-xs mt-2"></p>
@@ -409,16 +416,24 @@ async function loadGeneral(){ const s=await api('/settings'); document.getElemen
   try{ document.getElementById('milkPrice').value=fromRial((await api('/milk/price')).price); }catch(e){ toast(e.message,'err'); } }
 // ----- رلهٔ Mava -----
 let _rlTimer=null;
+const rlAgo=(t)=>{ if(!t) return 'هنوز همگام نشده'; const m=Math.round((Date.now()-t)/60000); return 'آخرین همگام‌سازی: '+(m<1?'همین الان':m<60?fmt(m)+' دقیقه پیش':m<1440?fmt(Math.round(m/60))+' ساعت پیش':fmt(Math.round(m/1440))+' روز پیش'); };
+function addRelayPeer(p={enabled:true}){ const d=document.createElement('div'); d.className='rl-peer border-t border-gray-100 py-2';
+  d.innerHTML=`<div class="flex items-center gap-2"><input class="rp-url input-skeu rounded-lg px-3 py-2 flex-1 min-w-0" dir="ltr" placeholder="http://1.2.3.4:8090"><input type="checkbox" class="rp-on w-5 h-5 accent-green-600 shrink-0" title="همگام‌سازی"><button type="button" class="text-red-500 px-1 text-xl" title="حذف">&times;</button></div>
+    <input class="rp-token input-skeu rounded-lg px-3 py-2 w-full mt-2 text-xs" dir="ltr" placeholder="sync token (optional)"><p class="rp-sync text-[11px] text-gray-400 mt-1"></p>`;
+  d.querySelector('.rp-url').value=p.url||''; d.querySelector('.rp-token').value=p.token||''; d.querySelector('.rp-on').checked=p.enabled!==false; d.dataset.url=p.url||'';
+  d.querySelector('button').onclick=()=>d.remove(); document.getElementById('rlPeers').appendChild(d); }
+const relayPeers=()=>[...document.querySelectorAll('.rl-peer')].map(d=>({url:d.querySelector('.rp-url').value.trim(),token:d.querySelector('.rp-token').value.trim(),enabled:d.querySelector('.rp-on').checked})).filter(p=>p.url||p.token);
 async function loadRelay(fill=true){ clearTimeout(_rlTimer); let d; try{ d=await api('/relay'); }catch(e){ toast(e.message,'err'); return; }
   const g=(i)=>document.getElementById(i), c=d.config;
-  if(fill){ g('rlOn').checked=c.enabled; g('rlName').value=c.name; g('rlRegion').value=c.region; g('rlPort').value=c.port; g('rlAdmin').value=c.admin_id;
+  if(fill){ g('rlOrigin').checked=c.origin_sync; g('rlPeers').innerHTML=''; c.peers.forEach(addRelayPeer); g('rlOn').checked=c.enabled; g('rlName').value=c.name; g('rlRegion').value=c.region; g('rlPort').value=c.port; g('rlAdmin').value=c.admin_id;
     g('rlUrl').value=c.url||(c.name?'':('http://'+location.hostname+':'+c.port)); }
   const st={off:['خاموش','text-gray-500'],installing:['در حال دانلود و نصب…','text-blue-600'],running:['روشن است ✓'+(d.version?' — '+d.version:''),'text-green-700'],error:['خطا: '+(d.error||''),'text-red-600']}[d.status]||[d.status,''];
   g('rlState').textContent=st[0]; g('rlState').className='text-sm font-bold min-w-0 break-words '+st[1];
+  g('rlOriginSync').textContent=rlAgo(d.sync.origin); document.querySelectorAll('.rl-peer').forEach(el=>{ const i=c.peers.findIndex(p=>p.url===el.dataset.url); el.querySelector('.rp-sync').textContent=i<0?'':rlAgo(d.sync.peers[i]); });
   g('rlLink').textContent=''; if(d.status==='running'&&d.panel){ const a=document.createElement('a'); a.href=d.panel; a.target='_blank'; a.rel='noopener'; a.className='text-cyan-700 font-bold'; a.textContent='باز کردن پنل رله'; g('rlLink').appendChild(a); }
   if(c.enabled) _rlTimer=setTimeout(()=>{ if(!g('t-general').classList.contains('hidden')) loadRelay(false); }, d.status==='running'?15000:3000); }
 async function saveRelay(){ const g=(i)=>document.getElementById(i);
-  try{ await api('/relay',{method:'PUT',body:{enabled:g('rlOn').checked,name:g('rlName').value,region:g('rlRegion').value,port:Number(g('rlPort').value),url:g('rlUrl').value,admin_id:g('rlAdmin').value}}); toast('ذخیره شد ✓'); setTimeout(()=>loadRelay(),800); }
+  try{ await api('/relay',{method:'PUT',body:{enabled:g('rlOn').checked,name:g('rlName').value,region:g('rlRegion').value,port:Number(g('rlPort').value),url:g('rlUrl').value,admin_id:g('rlAdmin').value,origin_sync:g('rlOrigin').checked,peers:relayPeers()}}); toast('ذخیره شد ✓'); setTimeout(()=>loadRelay(),800); }
   catch(e){ toast(e.message,'err'); loadRelay(false).then(async()=>{ g('rlOn').checked=(await api('/relay')).config.enabled; }); } }
 async function saveMilkPrice(){ const v=Number(document.getElementById('milkPrice').value); if(!(v>0)){ toast('قیمت را وارد کنید','err'); return; }
   try{ await api('/milk/price',{method:'POST',body:{price_per_kg:toRial(v)}}); document.getElementById('milkPriceMsg').textContent='ذخیره شد ✓'; setTimeout(()=>document.getElementById('milkPriceMsg').textContent='',2500); }catch(e){ toast(e.message,'err'); } }

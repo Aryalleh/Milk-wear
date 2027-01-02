@@ -32,7 +32,28 @@ const state = { status: 'off', version: null, error: null, since: null };
 // ---------- تنظیمات ----------
 export async function relayConfig() {
   const c = (await getSettings()).mava_relay || {};
-  return { enabled: c.enabled === true, name: c.name || '', region: c.region || 'global', port: c.port || 8090, url: c.url || '', admin_id: c.admin_id || '' };
+  return { enabled: c.enabled === true, name: c.name || '', region: c.region || 'global', port: c.port || 8090, url: c.url || '', admin_id: c.admin_id || '',
+    origin_sync: c.origin_sync !== false, peers: Array.isArray(c.peers) ? c.peers : [] };
+}
+
+// نامِ همتا در نامِ فایلِ cursor-<name>.json به‌کار می‌رود → فقط حروفِ امن، و یکتا برای هر آدرس
+export const peerName = (url) => { const u = new URL(url); return 'p-' + (u.protocol === 'https:' ? 's-' : '') + u.host.toLowerCase().replace(/[^a-z0-9]+/g, '-'); };
+
+// رله‌های دیگری که با این رله همگام می‌شوند (کافی است یکی از دو طرف دیگری را اضافه کند)
+function cleanPeers(list, ownUrl) {
+  if (!Array.isArray(list)) return [];
+  if (list.length > 20) throw new AppError(400, 'حداکثر ۲۰ رله می‌توان اضافه کرد');
+  const seen = new Set([peerName(ORIGIN_PEER.url)]), own = ownUrl ? peerName(ownUrl) : null;
+  return list.map((p) => {
+    const url = String(p?.url || '').trim().replace(/\/+$/, ''), token = String(p?.token || '').trim();
+    if (!/^https?:\/\/[a-z0-9.-]+(:\d{1,5})?$/i.test(url) || !URL.canParse(url)) throw new AppError(400, `آدرسِ رله نامعتبر است: ${url || '(خالی)'} — مثل http://1.2.3.4:8090`);
+    if (token && !/^[\x21-\x7e]{1,200}$/.test(token)) throw new AppError(400, 'توکنِ همگام‌سازی نامعتبر است');
+    const name = peerName(url);
+    if (name === own) throw new AppError(400, 'آدرسِ خودِ این رله را نمی‌توان اضافه کرد');
+    if (seen.has(name)) throw new AppError(400, `این رله قبلاً هست: ${url}`);
+    seen.add(name);
+    return { url, token, enabled: p.enabled !== false };
+  });
 }
 
 export function cleanRelayConfig(b = {}) {
@@ -47,7 +68,7 @@ export function cleanRelayConfig(b = {}) {
   if (port === Number(process.env.PORT || 3000)) throw new AppError(400, 'این پورت را خودِ برنامه استفاده می‌کند');
   if (url && !/^https?:\/\/[^\s/"\\]+$/i.test(url)) throw new AppError(400, 'آدرس باید مثل http://1.2.3.4:8090 باشد');
   if (admin_id && !/^[0-9a-f]{32}$/.test(admin_id)) throw new AppError(400, 'شناسهٔ حساب Mava باید ۳۲ نویسهٔ 0-9 و a-f باشد');
-  return { enabled: b.enabled === true, name, region, port, url, admin_id };
+  return { enabled: b.enabled === true, name, region, port, url, admin_id, origin_sync: b.origin_sync !== false, peers: cleanPeers(b.peers, url) };
 }
 
 function writeConf(c) {
@@ -56,7 +77,10 @@ function writeConf(c) {
   fs.writeFileSync(CONF, JSON.stringify({
     name: c.name, region: c.region, listen: `0.0.0.0:${c.port}`, data_dir: path.join(RELAY_DIR, 'data'),
     pow_bits: 16, ttl_hours: 168, sync_tokens: [token || crypto.randomBytes(24).toString('hex')],
-    peers: [ORIGIN_PEER],
+    peers: [
+      ...(c.origin_sync ? [ORIGIN_PEER] : []),
+      ...c.peers.filter((p) => p.enabled).map((p) => ({ name: peerName(p.url), url: p.url, token: p.token, every_secs: 30 })),
+    ],
     relays: c.url ? [{ name: c.name, region: c.region, urls: [c.url] }] : [],
     media_max_mb: 0,   // فقط متن، تا دیسکِ سرور پر نشود (از پنلِ رله قابل تغییر است)
     log: false,
@@ -174,9 +198,13 @@ export async function saveRelay(body) {
   applyRelay();   // دانلود ممکن است طول بکشد؛ صفحه وضعیت را جدا می‌پرسد
 }
 
+// رله بعد از هر همگام‌سازیِ موفق فایلِ cursor همان همتا را می‌نویسد → زمانِ آخرین همگام‌سازی
+const lastSync = (name) => { try { return Math.round(fs.statSync(path.join(RELAY_DIR, 'data', `cursor-${name}.json`)).mtimeMs); } catch { return null; } };
+
 export async function relayStatus() {
   const c = await relayConfig();
-  return { config: c, ...state, panel: c.url ? c.url + '/admin' : null };
+  return { config: c, ...state, panel: c.url ? c.url + '/admin' : null,
+    sync: { origin: lastSync(ORIGIN_PEER.name), peers: c.peers.map((p) => lastSync(peerName(p.url))) } };
 }
 
 // روزی یک‌بار: خودِ رله ریلیزِ امضاشدهٔ تازه را نصب می‌کند
