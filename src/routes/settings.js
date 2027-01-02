@@ -11,7 +11,7 @@ import { clearCurrencyCache } from '../currency.js';
 
 const router = Router();
 // کلیدهایی که فقط از مسیرِ اختصاصی‌شان (با آزمایش و اعتبارسنجی) تنظیم می‌شوند و در فهرستِ عمومی برنمی‌گردند
-const HIDDEN = ['support_api_key'];
+const HIDDEN = ['support_api_key', 'mava_relay'];
 const RESERVED = ['support_api_url', 'support_api_key'];
 
 router.get('/', wrap(async (req, res) => {
@@ -27,6 +27,7 @@ router.get('/', wrap(async (req, res) => {
 router.put('/:key', requireRole('admin'), wrap(async (req, res) => {
   let { value } = req.body;
   if (value === undefined) throw new AppError(400, 'مقدار لازم است');
+  if (req.params.key === 'mava_relay') throw new AppError(400, 'این تنظیم از بخشِ «رلهٔ Mava» انجام می‌شود');
   if (RESERVED.includes(req.params.key)) throw new AppError(400, 'این تنظیم از صفحهٔ «پشتیبانی» انجام می‌شود');
   if (req.params.key === 'public_base_url') {
     value = String(value || '').trim().replace(/\/+$/, '');

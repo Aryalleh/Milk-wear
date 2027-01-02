@@ -33,6 +33,7 @@ import packagingsRoutes from './routes/packagings.js';
 import submissionsRoutes from './routes/submissions.js';
 import agentRoutes from './routes/agent.js';
 import printRoutes from './routes/print.js';
+import relayRoutes from './routes/relay.js';
 import systemRoutes from './routes/system.js';
 import supportRoutes from './routes/support.js';
 import supportHookRoutes from './routes/support-hook.js';
@@ -163,6 +164,7 @@ app.use('/api/audit', staffRequired, auditRoutes);
 app.use('/api/settings', staffRequired, settingsRoutes);
 app.use('/api/reports', staffRequired, reportsRoutes);
 app.use('/api/system', staffRequired, systemRoutes);
+app.use('/api/relay', staffRequired, relayRoutes);
 app.use('/api/expenses', staffRequired, expensesRoutes);
 app.use('/api/packagings', staffRequired, packagingsRoutes);
 app.use('/api/submissions', staffRequired, submissionsRoutes);
@@ -182,5 +184,6 @@ const HOST = process.env.HOST || '0.0.0.0';   // روی همهٔ آیپی‌ها
 app.listen(PORT, HOST, () => {
   console.log(`🥛 Milk-wear روی http://${HOST}:${PORT} (همهٔ رابط‌ها) اجرا شد`);
   import('./cron.js').then((m) => m.startCron()).catch((e) => console.error('cron:', e.message));
+  import('./relay.js').then((m) => m.startRelay()).catch((e) => console.error('mava relay:', e.message));
   import('./balebot.js').then((m) => m.startBaleBot()).catch((e) => console.error('balebot:', e.message));
 });

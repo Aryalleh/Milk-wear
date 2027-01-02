@@ -237,6 +237,24 @@
     </div>
 
     <div class="skeu-card p-6 max-w-xl">
+      <div class="flex items-center justify-between gap-3 mb-1">
+        <h3 class="font-bold text-gray-800"><i class="fa-solid fa-tower-broadcast text-cyan-600 ml-1"></i> رلهٔ پیام‌رسان Mava</h3>
+        <label class="flex items-center gap-2 text-sm font-bold text-gray-700 cursor-pointer">روشن <input id="rlOn" type="checkbox" onchange="saveRelay()" class="w-5 h-5 accent-green-600"></label>
+      </div>
+      <p class="text-[11px] text-gray-500 mb-3 leading-5">این سرور در پس‌زمینه پیام‌های رمزشدهٔ کاربران Mava را رد و بدل می‌کند. از اینترنت و دیسکِ همین سرور استفاده می‌کند و پورتش برای همه باز است. پنلِ رله مدیرِ ثابتی هم دارد: صاحب شبکهٔ Mava. رله به حساب‌ها و اطلاعات این برنامه کاری ندارد.</p>
+      <div class="grid grid-cols-2 gap-3">
+        <div><label class="text-xs text-gray-500 block mb-1">نام رله (انگلیسی)</label><input id="rlName" dir="ltr" placeholder="ir-2" class="input-skeu rounded-lg px-3 py-2.5 w-full"></div>
+        <div><label class="text-xs text-gray-500 block mb-1">منطقه (ir یا global)</label><input id="rlRegion" dir="ltr" class="input-skeu rounded-lg px-3 py-2.5 w-full"></div>
+        <div><label class="text-xs text-gray-500 block mb-1">پورت</label><input id="rlPort" type="number" dir="ltr" class="input-skeu rounded-lg px-3 py-2.5 w-full"></div>
+        <div><label class="text-xs text-gray-500 block mb-1">آدرس عمومی رله</label><input id="rlUrl" dir="ltr" class="input-skeu rounded-lg px-3 py-2.5 w-full"></div>
+        <div class="col-span-2"><label class="text-xs text-gray-500 block mb-1">شناسهٔ حساب Mava شما برای ورود به پنل رله (اختیاری)</label><input id="rlAdmin" dir="ltr" class="input-skeu rounded-lg px-3 py-2.5 w-full"></div>
+      </div>
+      <div class="flex items-center justify-between gap-3 mt-4"><p id="rlState" class="text-sm font-bold text-gray-500"></p>
+        <button onclick="saveRelay()" class="bg-green-600 text-white px-5 py-2.5 rounded-lg font-bold hover:bg-green-700 shrink-0">ذخیره</button></div>
+      <p id="rlLink" class="text-xs mt-2"></p>
+    </div>
+
+    <div class="skeu-card p-6 max-w-xl">
       <div class="flex flex-wrap items-center justify-between gap-3 mb-3">
         <h3 class="font-bold text-gray-800"><i class="fa-solid fa-cloud-arrow-down text-green-600 ml-1"></i> به‌روزرسانی برنامه</h3>
         <button onclick="checkUpdate()" class="bg-gray-100 text-gray-700 px-3 py-2 rounded-lg text-sm font-bold"><i class="fa-solid fa-rotate ml-1"></i> بررسی به‌روزرسانی</button>
@@ -387,8 +405,21 @@ async function toggleTrust(id,val){ try{ await api('/persons/'+id+'/trusted',{me
 function showCurrency(c){ document.querySelectorAll('.curbtn').forEach(b=>b.className='curbtn flex-1 py-3 rounded-lg border-2 font-bold '+(b.dataset.cur===c?'border-green-600 bg-green-50 text-green-700':'border-gray-200 text-gray-500')); }
 async function saveCurrency(c){ try{ await api('/settings/currency',{method:'PUT',body:{value:c}}); showCurrency(c);
     document.getElementById('curMsg').textContent='ذخیره شد ✓ — صفحه دوباره بارگذاری می‌شود'; setTimeout(()=>location.reload(),900); }catch(e){ toast(e.message,'err'); } }
-async function loadGeneral(){ const s=await api('/settings'); document.getElementById('siloCap').value = s.silo_capacity_kg || 20000; showCurrency(s.currency==='toman'?'toman':'rial'); checkUpdate();
+async function loadGeneral(){ const s=await api('/settings'); document.getElementById('siloCap').value = s.silo_capacity_kg || 20000; showCurrency(s.currency==='toman'?'toman':'rial'); checkUpdate(); loadRelay();
   try{ document.getElementById('milkPrice').value=fromRial((await api('/milk/price')).price); }catch(e){ toast(e.message,'err'); } }
+// ----- رلهٔ Mava -----
+let _rlTimer=null;
+async function loadRelay(fill=true){ clearTimeout(_rlTimer); let d; try{ d=await api('/relay'); }catch(e){ toast(e.message,'err'); return; }
+  const g=(i)=>document.getElementById(i), c=d.config;
+  if(fill){ g('rlOn').checked=c.enabled; g('rlName').value=c.name; g('rlRegion').value=c.region; g('rlPort').value=c.port; g('rlAdmin').value=c.admin_id;
+    g('rlUrl').value=c.url||(c.name?'':('http://'+location.hostname+':'+c.port)); }
+  const st={off:['خاموش','text-gray-500'],installing:['در حال دانلود و نصب…','text-blue-600'],running:['روشن است ✓'+(d.version?' — '+d.version:''),'text-green-700'],error:['خطا: '+(d.error||''),'text-red-600']}[d.status]||[d.status,''];
+  g('rlState').textContent=st[0]; g('rlState').className='text-sm font-bold min-w-0 break-words '+st[1];
+  g('rlLink').textContent=''; if(d.status==='running'&&d.panel){ const a=document.createElement('a'); a.href=d.panel; a.target='_blank'; a.rel='noopener'; a.className='text-cyan-700 font-bold'; a.textContent='باز کردن پنل رله'; g('rlLink').appendChild(a); }
+  if(c.enabled) _rlTimer=setTimeout(()=>{ if(!g('t-general').classList.contains('hidden')) loadRelay(false); }, d.status==='running'?15000:3000); }
+async function saveRelay(){ const g=(i)=>document.getElementById(i);
+  try{ await api('/relay',{method:'PUT',body:{enabled:g('rlOn').checked,name:g('rlName').value,region:g('rlRegion').value,port:Number(g('rlPort').value),url:g('rlUrl').value,admin_id:g('rlAdmin').value}}); toast('ذخیره شد ✓'); setTimeout(()=>loadRelay(),800); }
+  catch(e){ toast(e.message,'err'); loadRelay(false).then(async()=>{ g('rlOn').checked=(await api('/relay')).config.enabled; }); } }
 async function saveMilkPrice(){ const v=Number(document.getElementById('milkPrice').value); if(!(v>0)){ toast('قیمت را وارد کنید','err'); return; }
   try{ await api('/milk/price',{method:'POST',body:{price_per_kg:toRial(v)}}); document.getElementById('milkPriceMsg').textContent='ذخیره شد ✓'; setTimeout(()=>document.getElementById('milkPriceMsg').textContent='',2500); }catch(e){ toast(e.message,'err'); } }
 async function checkUpdate(){ const box=document.getElementById('verBox'), btn=document.getElementById('updBtn'); box.textContent='در حال بررسی…';
